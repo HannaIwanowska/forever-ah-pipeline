@@ -48,7 +48,7 @@ if __name__ == "__main__":
     ALLIANCE_IDS = [110, 111, 112, 119, 123]
 
     for house_id in ALLIANCE_IDS:
-        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/comodities", token)  
+        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/commodities", token)  
 
         print(house_id, data.keys())
         auctions = data.get("auctions", []) 
