@@ -3,7 +3,7 @@ import requests
 from dotenv import load_dotenv
 import json
 
-load_dotenv()  # wczytuje zmienne z pliku .env do zmiennych środowiskowych
+load_dotenv() 
 
 CLIENT_ID = os.getenv("CLIENT_ID")
 CLIENT_SECRET = os.getenv("CLIENT_SECRET")
@@ -16,12 +16,11 @@ NAMESPACE = "dynamic-forever-eu"
 def get_access_token(client_id: str, client_secret: str) -> str:
     response = requests.post(
         TOKEN_URL,
-        data={"grant_type": "client_credentials"},  # LUKA 2: jaki przepływ OAuth używamy?
-        auth=(client_id, client_secret),  # HTTP Basic Auth
+        data={"grant_type": "client_credentials"}, 
+        auth=(client_id, client_secret), 
         timeout=10,
     )
     response.raise_for_status()
-    # LUKA 3: odpowiedź to JSON. Wyciągnij z niego access token i go zwróć.
     return response.json()["access_token"]
 
 
@@ -29,7 +28,7 @@ def api_get(path: str, token: str) -> dict:
     response = requests.get(
         API_BASE + path,
         params={"namespace": NAMESPACE, "locale": "en_GB"},
-        headers={"Authorization": f"Bearer {token}"},  # LUKA 4: nagłówek Authorization w formacie "Bearer <token>"
+        headers={"Authorization": f"Bearer {token}"}, 
         timeout=30,
     )
     response.raise_for_status()
@@ -39,10 +38,21 @@ def api_get(path: str, token: str) -> dict:
 if __name__ == "__main__":
     token = get_access_token(CLIENT_ID, CLIENT_SECRET)
 
-    rulesets = api_get("/data/wow/ruleset/index", token)
-    print(rulesets)
+    # rulesets = api_get("/data/wow/ruleset/index", token)
+    # print(rulesets)
 
-    # LUKA 5: pobierz indeks domów aukcyjnych dla ruleset 2
-    # (pamiętaj o ukośniku na końcu ścieżki) i wypisz go
-    auction_houses = api_get("/data/wow/ruleset/2/auctions/", token)
-    print(json.dumps(auction_houses, indent=2))
+    # auction_houses = api_get("/data/wow/ruleset/2/auctions/", token)
+    # print(json.dumps(auction_houses, indent=2))
+
+
+    ALLIANCE_IDS = [110, 111, 112, 119, 123]
+
+    for house_id in ALLIANCE_IDS:
+        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/comodities", token)  
+
+        print(house_id, data.keys())
+        auctions = data.get("auctions", []) 
+        print("liczba aukcji:", len(auctions))  
+
+        if auctions:
+            print(json.dumps(auctions[0], indent=2)) 
