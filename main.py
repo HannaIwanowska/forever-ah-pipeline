@@ -24,7 +24,7 @@ def get_access_token(client_id: str, client_secret: str) -> str:
     return response.json()["access_token"]
 
 
-def api_get(path: str, token: str) -> dict:
+def api_get(path: str, token: str, namespace: str = NAMESPACE) -> dict:
     response = requests.get(
         API_BASE + path,
         params={"namespace": NAMESPACE, "locale": "en_GB"},
@@ -38,21 +38,23 @@ def api_get(path: str, token: str) -> dict:
 if __name__ == "__main__":
     token = get_access_token(CLIENT_ID, CLIENT_SECRET)
 
-    # rulesets = api_get("/data/wow/ruleset/index", token)
-    # print(rulesets)
-
-    # auction_houses = api_get("/data/wow/ruleset/2/auctions/", token)
-    # print(json.dumps(auction_houses, indent=2))
+    HERBS = {"Peacebloom": 2447, "Silverleaf": 765, "Earthroot": 2449}
 
 
-    ALLIANCE_IDS = [110, 111, 112, 119, 123]
+    def find_item(auctions: list[dict], item_id: int) -> list[dict]:
+        return [a for a in auctions if a["item"]["id"] == item_id] 
 
-    for house_id in ALLIANCE_IDS:
-        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/commodities", token)  
 
-        print(house_id, data.keys())
-        auctions = data.get("auctions", []) 
-        print("liczba aukcji:", len(auctions))  
+    for house_id in [110, 111]:
+        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/commodities", token)
+        commodities = data.get("auctions", [])
 
-        if auctions:
-            print(json.dumps(auctions[0], indent=2)) 
+        for name, item_id in HERBS.items():
+            matches = find_item(commodities, item_id)
+            if not matches:
+                print(house_id, name, "brak w commodities")
+                continue
+
+            min_price = min(a["unit_price"] for a in matches)
+            total_quantity = sum(a["quantity"] for a in matches) 
+            print(house_id, name, min_price, "miedzi,", total_quantity, "szt.")
