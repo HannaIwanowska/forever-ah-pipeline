@@ -24,10 +24,18 @@ def get_access_token(client_id: str, client_secret: str) -> str:
     return response.json()["access_token"]
 
 
-def api_get(path: str, token: str, namespace: str = NAMESPACE) -> dict:
+def api_get(path: str, 
+            token: str, 
+            namespace: str = NAMESPACE,
+            params: dict | None = None
+            ) -> dict:
+    all_params = {"namespace": namespace, "locale": "en_GB"}
+    if params:
+        all_params.update(params)
+
     response = requests.get(
         API_BASE + path,
-        params={"namespace": NAMESPACE, "locale": "en_GB"},
+        params=all_params,
         headers={"Authorization": f"Bearer {token}"}, 
         timeout=30,
     )
