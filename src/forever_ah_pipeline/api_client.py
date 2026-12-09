@@ -5,8 +5,15 @@ import json
 
 load_dotenv() 
 
-CLIENT_ID = os.getenv("CLIENT_ID")
-CLIENT_SECRET = os.getenv("CLIENT_SECRET")
+def get_required_env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:  
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+CLIENT_ID = get_required_env("CLIENT_ID")
+CLIENT_SECRET = get_required_env("CLIENT_SECRET")
 
 TOKEN_URL = "https://oauth.battle.net/token"
 API_BASE = "https://eu.api.blizzard.com"
