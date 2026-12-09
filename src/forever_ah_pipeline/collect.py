@@ -6,21 +6,33 @@ import requests
 
 from forever_ah_pipeline.api_client import API_BASE, NAMESPACE
 
+HOUSE_IDS: tuple[int, ...] = (111, 114)
+ENDPOINTS: tuple[str, ...] = ("auctions", "commodities")
 
 @dataclass
 class Snapshot:
+    house_id: int
+    endpoint: str
     data: dict
-    last_modified: datetime   # czas snapshotu do nazw plików i analiz
-    last_modified_header: str  # surowa wartość do odesłania w If-Modified-Since
+    last_modified: datetime
+    last_modified_header: str
 
 
-def fetch_snapshot(path: str, token: str, if_modified_since: str | None = None) -> Snapshot | None:
+def fetch_snapshot(    
+    house_id: int,
+    endpoint: str,
+    token: str,
+    if_modified_since: str | None = None,
+) -> Snapshot | None:
     headers = {"Authorization": f"Bearer {token}"}
     if if_modified_since:
         headers["If-Modified-Since"] = if_modified_since 
 
+    suffix = "/commodities" if endpoint == "commodities" else ""
+    url = f"{API_BASE}/data/wow/ruleset/2/auctions/{house_id}{suffix}"
+
     response = requests.get(
-        API_BASE + path,
+        url,
         params={"namespace": NAMESPACE, "locale": "en_GB"},
         headers=headers,
         timeout=30,
@@ -32,7 +44,29 @@ def fetch_snapshot(path: str, token: str, if_modified_since: str | None = None) 
     response.raise_for_status()
     header_value = response.headers["Last-Modified"]
     return Snapshot(
+        house_id=house_id,
+        endpoint=endpoint,
         data=response.json(),
         last_modified=parsedate_to_datetime(header_value),
         last_modified_header=header_value,
     )
+
+
+def fetch_all_snapshots(
+    token: str,
+    last_modified: dict[str, str],
+    house_ids: tuple[int, ...] = HOUSE_IDS,
+    endpoints: tuple[str, ...] = ENDPOINTS,
+) -> list[Snapshot]: 
+    results: list[Snapshot] = []
+    for house_id in house_ids:
+        for endpoint in endpoints:
+            key = f"{house_id}/{endpoint}"
+            snapshot = fetch_snapshot(
+                house_id=house_id, 
+                endpoint=endpoint, 
+                token=token, 
+                if_modified_since=last_modified.get(key))
+            if snapshot is not None:
+                results.append(snapshot)
+    return results
