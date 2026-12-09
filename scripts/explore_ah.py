@@ -15,23 +15,23 @@ def find_item(auctions: list[dict], item_id: int) -> list[dict]:
 
 if __name__ == "__main__":
 
-    # data = api_get(f"/data/wow/ruleset/2/auctions/", token)
-    # auctions = data.get("auctions", [])
-    # print(json.dumps(auctions, indent=2))
+    data = api_get(f"/data/wow/ruleset/2/auctions/", token)
+    auctions = data.get("auctions", [])
+    print(json.dumps(auctions, indent=2))
 
-    for house_id in [113, 114]:
-        data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/commodities", token)
-        commodities = data.get("auctions", [])
+    # for house_id in [113, 114]:
+    #     data = api_get(f"/data/wow/ruleset/2/auctions/{house_id}/commodities", token)
+    #     commodities = data.get("auctions", [])
 
-        for name, item_id in HERBS.items():
-            matches = find_item(commodities, item_id)
-            if not matches:
-                print(house_id, name, "brak w commodities")
-                continue
+    #     for name, item_id in HERBS.items():
+    #         matches = find_item(commodities, item_id)
+    #         if not matches:
+    #             print(house_id, name, "brak w commodities")
+    #             continue
 
-            min_price = min(a["unit_price"] for a in matches)
-            total_quantity = sum(a["quantity"] for a in matches) 
-            print(house_id, name, min_price, "miedzi,", total_quantity, "szt.")
+    #         min_price = min(a["unit_price"] for a in matches)
+    #         total_quantity = sum(a["quantity"] for a in matches) 
+    #         print(house_id, name, min_price, "miedzi,", total_quantity, "szt.")
 
     # results = api_get(
     #     "/data/wow/search/item", 

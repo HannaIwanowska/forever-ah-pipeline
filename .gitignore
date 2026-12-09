@@ -11,3 +11,4 @@ wheels/
 .env
 
 /data
+scripts/scratch.py
