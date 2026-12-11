@@ -2,33 +2,53 @@
 
 ## Project overview
 
-`forever-ah-pipeline` is an end-to-end data and ML pipeline built on auction house data from WoW: Forever (EU region, ruleset 2 / Normal, Alliance; Horde may be added later). The initial focus is herbalism and alchemy items; other professions will follow.
+`forever-ah-pipeline` is an end-to-end data and ML pipeline built on auction house data from WoW: Forever (EU region, ruleset 2 / Normal). It tracks the Alliance (111) and Horde (114) auction houses. The initial focus is herbalism and alchemy items; other professions will follow.
 
 Planned features, in order:
-1. Detection of price anomalies and buying opportunities, with alerts sent to Discord.
+1. Detection of market trends and imbalances (e.g. shortage or surplus of an item), with alerts sent to Discord. Snapshots update about once per hour, so the app detects trends and unusual price or supply levels, not short-lived bargains.
 2. Price forecasting with uncertainty intervals (when to buy).
 3. Crafting profitability advisor (whether a craft is worth it after auction house fees).
 
-Planned stack: Python, Postgres, MLflow, FastAPI, Docker, GitHub Actions (scheduled ingestion and CI/CD), Google Cloud Run. Data drift monitoring with explicit retraining criteria is part of the scope.
+Current status: Stage 1 (data collection). Conditional snapshot fetching and the YAML collection config are in place; storage, validation, error handling and scheduling are in progress. Check the repository before assuming a module or config is present.
 
-Current status: API access and auction house discovery. Not all planned components exist yet; check the repository before assuming a module or config is present.
+## Architecture and stack
+
+- Python, managed with uv; package code in `src/forever_ah_pipeline/`.
+- Collection: hourly GitHub Actions workflow (planned).
+- Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`.
+- Collection state: `state.json` in the bucket with the last `Last-Modified` header per house and endpoint (planned).
+- Aggregates: BigQuery in `us-central1`, one row per snapshot, house and item, in a table partitioned by snapshot date with 30-day partition expiration (planned).
+- Later stages: MLflow, FastAPI, Docker, Google Cloud Run, CI/CD in GitHub Actions, data drift monitoring with explicit retraining criteria.
+- All Google Cloud resources stay in `us-central1`.
+
+## Repository structure
+
+- `src/forever_ah_pipeline/api_client.py`: OAuth token, required environment variables, generic GET helper.
+- `src/forever_ah_pipeline/collect.py`: conditional fetching of auction snapshots (`fetch_snapshot`, `fetch_all_snapshots`).
+- `src/forever_ah_pipeline/config.py`: `CollectionConfig` and `load_config`; API base URL and namespace are derived from the region.
+- `config/collection.yaml`: region, ruleset, auction houses and endpoints to collect.
+- `scripts/`: one script per task (exploration, checks, reference tables).
+- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`).
+- `data/`: local data, gitignored. Never commit API data.
 
 ## Data source
 
 - Blizzard Battle.net Game Data API, OAuth 2.0 client credentials flow (`https://oauth.battle.net/token`).
-- Base URL `https://eu.api.blizzard.com`, namespace `dynamic-forever-eu` (static data: `static-forever-eu`).
-- WoW: Forever uses rulesets instead of realms: `/data/wow/ruleset/{id}/auctions/` (trailing slash required for the index), `/data/wow/ruleset/{id}/auctions/{house_id}` and `.../commodities`.
+- Base URL `https://eu.api.blizzard.com`, namespace `dynamic-forever-eu` for auctions and `static-forever-eu` for item data.
+- WoW: Forever uses rulesets instead of realms: `/data/wow/ruleset/{id}/auctions/` (trailing slash required for the index), `/data/wow/ruleset/{id}/auctions/{house_id}` (non-stackable items, `buyout` per auction) and `.../commodities` (stackable goods such as herbs, `unit_price` per unit). Prices are in copper.
+- Item search: `/data/wow/search/item` with `item_class.id` and `item_subclass.id` filters (herbs: 7 and 9).
 - The Forever endpoints are undocumented and may change without notice. Validate response structure instead of assuming it; index entries have been observed with missing fields.
-- Snapshots update roughly once per hour. Use `If-Modified-Since` where possible and stay well below the rate limit.
+- Snapshots update roughly once per hour, at irregular times. Use `If-Modified-Since` with the last `Last-Modified` value per house and endpoint; a 304 response means no new data.
 
 ## Constraints (Blizzard API Terms of Use)
 
 - Data obtained from the API must not be stored for longer than 30 days. Any storage layer needs automatic expiry or deletion.
 - Do not commit API data to the repository.
-- Do not use Blizzard trademarks (e.g. "WoW", "Warcraft", "Blizzard") in project, package or app names.
+- Do not use Blizzard trademarks (e.g. "WoW", "Warcraft", "Blizzard") in project, package, bucket or app names.
 - Credit Blizzard as the data source and do not imply any affiliation.
 
 ## Dependencies
+
 - Prefer stable, well-established and widely used libraries over custom implementations, especially for security-sensitive parts: authentication and OAuth, cryptography, secrets handling.
 - Ask before adding a new dependency, and explain why it is needed and why that library was chosen.
 
@@ -42,20 +62,28 @@ Current status: API access and auction house discovery. Not all planned componen
 
 - Install or sync dependencies: `uv sync`
 - Add a dependency: `uv add <package>`
-- Run the main script: `uv run main.py`
-- Environment: Windows, PowerShell. Use PowerShell syntax in suggested commands.
+- Run a script: `uv run scripts/<name>.py`
+- Check conditional fetching end to end: `uv run scripts/check_conditional_fetch.py`
+- Environment: Windows, PowerShell. Use PowerShell syntax in suggested commands; `infra/*.sh` scripts run in Git Bash or Cloud Shell.
 
 ## Code conventions
 
 - Python with type hints on function signatures; Pyright type checking in `basic` mode (configured in `pyproject.toml`).
+- Logic lives in functions in the package; `if __name__ == "__main__":` blocks only wire functions together.
+- Configuration (choices that may change) goes in `config/collection.yaml`; constants that describe external systems (e.g. the OAuth token URL) stay in code.
+- Fail fast on missing configuration or environment variables, with a clear error message that never includes secret values.
+- Read YAML with `yaml.safe_load` only.
+- Compare with `None` using `is` / `is not`.
 - Use timeouts on all HTTP requests and fail loudly on HTTP errors (`raise_for_status()`).
+- Store timestamps in UTC.
 - Prefer clear, descriptive names and small functions over clever one-liners.
 - Code, comments, commit messages and docs are written in English.
 
 ## Workflow
 
 - Work is tracked in GitHub Issues, grouped into milestones by project stage.
-- One branch and one pull request per issue; small, focused commits with descriptive messages.
+- Every change goes through its own branch and a pull request; a pull request that completes an issue references it (`Closes #N`). Nothing is committed directly to `main`.
+- Commits are small, focused and describe one logical change.
 
 ## Working with Claude
 
