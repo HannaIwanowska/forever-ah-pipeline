@@ -1,0 +1,9 @@
+# Auction house data collection settings
+region: eu
+ruleset_id: 2
+houses:
+  111: alliance
+  114: horde
+endpoints:
+  - auctions
+  - commodities
