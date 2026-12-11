@@ -5,9 +5,8 @@ from email.utils import parsedate_to_datetime
 import requests
 
 from forever_ah_pipeline.api_client import API_BASE, NAMESPACE
+from forever_ah_pipeline.config import CollectionConfig
 
-HOUSE_IDS: tuple[int, ...] = (111, 114)
-ENDPOINTS: tuple[str, ...] = ("auctions", "commodities")
 
 @dataclass
 class Snapshot:
@@ -18,7 +17,8 @@ class Snapshot:
     last_modified_header: str
 
 
-def fetch_snapshot(    
+def fetch_snapshot(
+    config: CollectionConfig,    
     house_id: int,
     endpoint: str,
     token: str,
@@ -29,11 +29,11 @@ def fetch_snapshot(
         headers["If-Modified-Since"] = if_modified_since 
 
     suffix = "/commodities" if endpoint == "commodities" else ""
-    url = f"{API_BASE}/data/wow/ruleset/2/auctions/{house_id}{suffix}"
+    url = f"{config.api_base}/data/wow/ruleset/{config.ruleset_id}/auctions/{house_id}{suffix}"
 
     response = requests.get(
         url,
-        params={"namespace": NAMESPACE, "locale": "en_GB"},
+        params={"namespace": config.namespace, "locale": "en_GB"},
         headers=headers,
         timeout=30,
     )
@@ -53,16 +53,16 @@ def fetch_snapshot(
 
 
 def fetch_all_snapshots(
+    config: CollectionConfig,  
     token: str,
     last_modified: dict[str, str],
-    house_ids: tuple[int, ...] = HOUSE_IDS,
-    endpoints: tuple[str, ...] = ENDPOINTS,
 ) -> list[Snapshot]: 
     results: list[Snapshot] = []
-    for house_id in house_ids:
-        for endpoint in endpoints:
+    for house_id in config.houses:
+        for endpoint in config.endpoints:
             key = f"{house_id}/{endpoint}"
             snapshot = fetch_snapshot(
+                config=config,
                 house_id=house_id, 
                 endpoint=endpoint, 
                 token=token, 
