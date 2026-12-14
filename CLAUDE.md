@@ -86,10 +86,12 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 - Commits are small, focused and describe one logical change.
 
 ## Working with Claude
-
-- Before implementing anything non-trivial, discuss the approach first and outline options with their trade-offs.
-- Core pipeline, data and modeling logic is implemented by the maintainer. For these parts, review code, point out bugs and risks, suggest structure or provide skeletons, and write full implementations only when explicitly asked.
-- Configuration and boilerplate (CI workflows, Dockerfiles, infrastructure config) can be drafted in full, with a short note on any non-obvious parts.
+ 
+- The maintainer designs every component: decisions, interfaces (function names, parameters, return types) and data flow. Before implementing anything non-trivial, discuss the approach first and outline options with their trade-offs; do not make design decisions on the maintainer's behalf.
+- Core data logic (pandas transformations, aggregations, SQL) is written by the maintainer. For these parts, review code, point out bugs and risks, and provide skeletons with gaps when asked; write full implementations only when explicitly asked.
+- Supporting code (error handling, logging, validation, configuration, CI workflows, Dockerfiles, infrastructure config) can be implemented in full, following the maintainer's design, with a short note on any non-obvious parts.
+- Code you write is reviewed by the maintainer before it is committed. Keep it easy to review: small changes, clear names, no unrequested extras.
 - Keep changes small and reviewable. Do not refactor or reformat unrelated code unprompted.
 - When suggesting a change, explain the reasoning behind it, not only the change itself.
 - Ask clarifying questions instead of making assumptions about requirements or data.
+ 
