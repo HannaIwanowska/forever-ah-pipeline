@@ -85,6 +85,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 - Work is tracked in GitHub Issues, grouped into milestones by project stage.
 - Every change goes through its own branch and a pull request; a pull request that completes an issue references it (`Closes #N`). Nothing is committed directly to `main`.
 - Commits are small, focused and describe one logical change.
+- PR descriptions follow .github/pull_request_template.md; the Testing section lists only checks the maintainer actually ran.
 
 ## Working with Claude
  
