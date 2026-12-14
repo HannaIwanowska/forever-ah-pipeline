@@ -1,9 +1,9 @@
 import json
 
-from forever_ah_pipeline.api_client import get_access_token, api_get, CLIENT_ID, CLIENT_SECRET
+from forever_ah_pipeline.api_client import create_session, get_access_token, api_get, CLIENT_ID, CLIENT_SECRET
 
 
-token = get_access_token(CLIENT_ID, CLIENT_SECRET)
+token = get_access_token(create_session(), CLIENT_ID, CLIENT_SECRET)
 
 HERBS = {"Peacebloom": 2447, "Silverleaf": 765, "Earthroot": 2449, "Liferoot":3357}
 

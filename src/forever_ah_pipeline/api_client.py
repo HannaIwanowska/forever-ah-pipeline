@@ -2,6 +2,8 @@ import os
 import requests
 from dotenv import load_dotenv
 import json
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 load_dotenv() 
 
@@ -19,9 +21,28 @@ TOKEN_URL = "https://oauth.battle.net/token"
 API_BASE = "https://eu.api.blizzard.com"
 NAMESPACE = "dynamic-forever-eu"
 
+MAX_RETRIES = 3
+BACKOFF_FACTOR = 1
+RETRY_STATUS_CODES = frozenset([429, *range(500, 600)])
 
-def get_access_token(client_id: str, client_secret: str) -> str:
-    response = requests.post(
+
+def create_session() -> requests.Session:
+    retry = Retry(
+        total=MAX_RETRIES,
+        backoff_factor=BACKOFF_FACTOR,
+        status_forcelist=RETRY_STATUS_CODES,
+        allowed_methods=frozenset({"GET", "POST"}),
+        # Return the last response instead of raising RetryError,
+        # so raise_for_status() reports the actual status code.
+        raise_on_status=False,
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
+def get_access_token(session: requests.Session, client_id: str, client_secret: str) -> str:
+    response = session.post(
         TOKEN_URL,
         data={"grant_type": "client_credentials"}, 
         auth=(client_id, client_secret), 

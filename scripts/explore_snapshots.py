@@ -7,7 +7,9 @@ Run with: uv run scripts/explore_snapshots.py
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, get_access_token
+import requests
+
+from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, create_session, get_access_token
 from forever_ah_pipeline.collect import fetch_snapshot
 from forever_ah_pipeline.config import CollectionConfig, load_config
 
@@ -24,8 +26,12 @@ def check_house_configured(config: CollectionConfig, house_id: int) -> None:
         raise RuntimeError(f"House {house_id} is not listed in {CONFIG_PATH}")
 
 
-def fetch_entries(config: CollectionConfig, token: str, house_id: int, endpoint: str) -> list[dict]:
-    snapshot = fetch_snapshot(config=config, house_id=house_id, endpoint=endpoint, token=token)
+def fetch_entries(
+    config: CollectionConfig, session: requests.Session, token: str, house_id: int, endpoint: str
+) -> list[dict]:
+    snapshot = fetch_snapshot(
+        config=config, session=session, house_id=house_id, endpoint=endpoint, token=token
+    )
     if snapshot is None:
         raise RuntimeError(f"No snapshot returned for {house_id}/{endpoint}")
 
@@ -176,9 +182,11 @@ def print_bonus_list_summary(entries: list[dict]) -> None:
     print(f"  entries without item.id (skipped above): {entries_without_item_id}")
 
 
-def explore_endpoint(config: CollectionConfig, token: str, house_id: int, endpoint: str) -> None:
+def explore_endpoint(
+    config: CollectionConfig, session: requests.Session, token: str, house_id: int, endpoint: str
+) -> None:
     print(f"\n=== House {house_id} / {endpoint} ===")
-    entries = fetch_entries(config, token, house_id, endpoint)
+    entries = fetch_entries(config, session, token, house_id, endpoint)
     print(f"Entries: {len(entries)}")
     if not entries:
         return
@@ -194,6 +202,7 @@ def explore_endpoint(config: CollectionConfig, token: str, house_id: int, endpoi
 if __name__ == "__main__":
     config = load_config(CONFIG_PATH)
     check_house_configured(config, HOUSE_ID)
-    token = get_access_token(CLIENT_ID, CLIENT_SECRET)
+    session = create_session()
+    token = get_access_token(session, CLIENT_ID, CLIENT_SECRET)
     for endpoint in config.endpoints:
-        explore_endpoint(config, token, HOUSE_ID, endpoint)
+        explore_endpoint(config, session, token, HOUSE_ID, endpoint)

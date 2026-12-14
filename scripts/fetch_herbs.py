@@ -3,14 +3,14 @@ from pathlib import Path
 
 import pandas as pd
 
-from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, api_get, get_access_token
+from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, api_get, create_session, get_access_token
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_PATH = PROJECT_ROOT / "data" / "reference" / "herbs.csv"
 
 
 if __name__ == "__main__":
-    token = get_access_token(CLIENT_ID, CLIENT_SECRET)
+    token = get_access_token(create_session(), CLIENT_ID, CLIENT_SECRET)
     search_response = api_get(
         "/data/wow/search/item", 
         token, 
