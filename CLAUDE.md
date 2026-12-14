@@ -15,8 +15,8 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 
 - Python, managed with uv; package code in `src/forever_ah_pipeline/`.
 - Collection: hourly GitHub Actions workflow (planned).
-- Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`.
-- Collection state: `state.json` in the bucket with the last `Last-Modified` header per house and endpoint (planned).
+- Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`. Object path: `raw/endpoint={endpoint}/house={house_id}/date={YYYY-MM-DD}/{YYYYMMDDTHHMMSSZ}.json.gz`, with date and time taken from `Last-Modified` in UTC.
+- Collection state: `state/last_modified.json` in the bucket, mapping `{house_id}/{endpoint}` to the last `Last-Modified` header.
 - Aggregates: BigQuery in `us-central1`, one row per snapshot, house and item, in a table partitioned by snapshot date with 30-day partition expiration (planned).
 - Later stages: MLflow, FastAPI, Docker, Google Cloud Run, CI/CD in GitHub Actions, data drift monitoring with explicit retraining criteria.
 - All Google Cloud resources stay in `us-central1`.
@@ -26,7 +26,8 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 - `src/forever_ah_pipeline/api_client.py`: OAuth token, required environment variables, generic GET helper.
 - `src/forever_ah_pipeline/collect.py`: conditional fetching of auction snapshots (`fetch_snapshot`, `fetch_all_snapshots`).
 - `src/forever_ah_pipeline/config.py`: `CollectionConfig` and `load_config`; API base URL and namespace are derived from the region.
-- `config/collection.yaml`: region, ruleset, auction houses and endpoints to collect.
+- `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
+- `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect and bucket name.
 - `scripts/`: one script per task (exploration, checks, reference tables).
 - `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`).
 - `data/`: local data, gitignored. Never commit API data.
