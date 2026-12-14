@@ -7,3 +7,4 @@ houses:
 endpoints:
   - auctions
   - commodities
+bucket_name: forever-ah-pipeline-raw-hi

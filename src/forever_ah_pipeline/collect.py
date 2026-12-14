@@ -4,7 +4,6 @@ from email.utils import parsedate_to_datetime
 
 import requests
 
-from forever_ah_pipeline.api_client import API_BASE, NAMESPACE
 from forever_ah_pipeline.config import CollectionConfig
 
 
@@ -43,11 +42,15 @@ def fetch_snapshot(
 
     response.raise_for_status()
     header_value = response.headers["Last-Modified"]
+    last_modified = parsedate_to_datetime(header_value)
+    if last_modified.tzinfo is None:
+        raise ValueError(f"Last-Modified header has no timezone: {header_value}")
+
     return Snapshot(
         house_id=house_id,
         endpoint=endpoint,
         data=response.json(),
-        last_modified=parsedate_to_datetime(header_value),
+        last_modified=last_modified,
         last_modified_header=header_value,
     )
 

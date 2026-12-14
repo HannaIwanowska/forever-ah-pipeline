@@ -10,6 +10,7 @@ class CollectionConfig:
     ruleset_id: int
     houses: dict[int, str]
     endpoints: tuple[str, ...]
+    bucket_name: str
 
     @property
     def api_base(self) -> str:
@@ -28,5 +29,6 @@ def load_config(path: Path) -> CollectionConfig:
         region=raw["region"],
         ruleset_id=raw["ruleset_id"],
         houses=raw["houses"],
-        endpoints=raw["endpoints"], 
+        endpoints=raw["endpoints"],
+        bucket_name=raw["bucket_name"],
     )
