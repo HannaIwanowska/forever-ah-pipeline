@@ -23,7 +23,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 
 ## Repository structure
 
-- `src/forever_ah_pipeline/api_client.py`: OAuth token, required environment variables, generic GET helper.
+- `src/forever_ah_pipeline/api_client.py`: OAuth token, required environment variables, HTTP session with retries (`create_session`), generic GET helper.
 - `src/forever_ah_pipeline/collect.py`: conditional fetching of auction snapshots (`fetch_snapshot`, `fetch_all_snapshots`).
 - `src/forever_ah_pipeline/config.py`: `CollectionConfig` and `load_config`; API base URL and namespace are derived from the region.
 - `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
@@ -65,6 +65,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 - Add a dependency: `uv add <package>`
 - Run a script: `uv run scripts/<name>.py`
 - Check conditional fetching end to end: `uv run scripts/check_conditional_fetch.py`
+- Run tests: `uv run pytest`
 - Environment: Windows, PowerShell. Use PowerShell syntax in suggested commands; `infra/*.sh` scripts run in Git Bash or Cloud Shell.
 
 ## Code conventions

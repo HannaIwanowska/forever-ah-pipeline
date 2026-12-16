@@ -2,7 +2,7 @@ import gzip
 import json
 import time
 
-from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, api_get, get_access_token
+from forever_ah_pipeline.api_client import CLIENT_ID, CLIENT_SECRET, api_get, create_session, get_access_token
 
 HOUSE_IDS = [111, 114]
 ENDPOINTS = ["", "/commodities"]  # zwykłe aukcje i commodities
@@ -14,7 +14,7 @@ def size_mb(n_bytes: int) -> float:
 
 
 if __name__ == "__main__":
-    token = get_access_token(CLIENT_ID, CLIENT_SECRET)
+    token = get_access_token(create_session(), CLIENT_ID, CLIENT_SECRET)
     total_raw = 0
     total_gzip = 0
 

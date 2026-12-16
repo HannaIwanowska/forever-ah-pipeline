@@ -17,7 +17,8 @@ class Snapshot:
 
 
 def fetch_snapshot(
-    config: CollectionConfig,    
+    config: CollectionConfig,
+    session: requests.Session,
     house_id: int,
     endpoint: str,
     token: str,
@@ -30,7 +31,7 @@ def fetch_snapshot(
     suffix = "/commodities" if endpoint == "commodities" else ""
     url = f"{config.api_base}/data/wow/ruleset/{config.ruleset_id}/auctions/{house_id}{suffix}"
 
-    response = requests.get(
+    response = session.get(
         url,
         params={"namespace": config.namespace, "locale": "en_GB"},
         headers=headers,
@@ -56,7 +57,8 @@ def fetch_snapshot(
 
 
 def fetch_all_snapshots(
-    config: CollectionConfig,  
+    config: CollectionConfig,
+    session: requests.Session,
     token: str,
     last_modified: dict[str, str],
 ) -> list[Snapshot]: 
@@ -66,7 +68,8 @@ def fetch_all_snapshots(
             key = f"{house_id}/{endpoint}"
             snapshot = fetch_snapshot(
                 config=config,
-                house_id=house_id, 
+                session=session,
+                house_id=house_id,
                 endpoint=endpoint, 
                 token=token, 
                 if_modified_since=last_modified.get(key))
