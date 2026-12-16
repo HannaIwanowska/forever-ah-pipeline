@@ -1,0 +1,47 @@
+name: Collect auction snapshots
+
+on:
+  schedule:
+    # UTC. Minutes 15 and 45 avoid the top of the hour, when GitHub is most
+    # likely to delay or drop scheduled runs.
+    - cron: "15,45 * * * *"
+  workflow_dispatch:
+
+# Permissions not listed here are set to none.
+permissions:
+  contents: read
+  id-token: write # request the OIDC token that Google Cloud exchanges for credentials
+
+# A new run waits for the current one instead of cancelling it.
+concurrency:
+  group: collect-snapshots
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install dependencies
+        run: uv sync --locked --no-dev
+
+      # Must run after checkout: the credentials file is written to the workspace.
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Collect snapshots
+        env:
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+        run: uv run --no-sync scripts/run_collection.py
