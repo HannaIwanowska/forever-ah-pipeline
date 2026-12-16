@@ -9,17 +9,18 @@ Planned features, in order:
 2. Price forecasting with uncertainty intervals (when to buy).
 3. Crafting profitability advisor (whether a craft is worth it after auction house fees).
 
-Current status: Stage 1 (data collection). Conditional snapshot fetching and the YAML collection config are in place; storage, validation, error handling and scheduling are in progress. Check the repository before assuming a module or config is present.
+Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Check the repository before assuming a module or config is present.
 
 ## Architecture and stack
 
 - Python, managed with uv; package code in `src/forever_ah_pipeline/`.
-- Collection: hourly GitHub Actions workflow (planned).
+- Collection: GitHub Actions workflow at minutes 15 and 45 of every hour (UTC) and on demand. Actions are pinned to full commit SHAs.
+- Google Cloud access from GitHub Actions: Workload Identity Federation, limited to this repository and the `main` branch; no service account keys. The service account `snapshot-collector` has access to the raw snapshot bucket only.
 - Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`. Object path: `raw/endpoint={endpoint}/house={house_id}/date={YYYY-MM-DD}/{YYYYMMDDTHHMMSSZ}.json.gz`, with date and time taken from `Last-Modified` in UTC.
 - Collection state: `state/last_modified.json` in the bucket, mapping `{house_id}/{endpoint}` to the last `Last-Modified` header.
 - Aggregates: BigQuery in `us-central1`, one row per snapshot, house and item, in a table partitioned by snapshot date with 30-day partition expiration (planned).
 - Later stages: MLflow, FastAPI, Docker, Google Cloud Run, CI/CD in GitHub Actions, data drift monitoring with explicit retraining criteria.
-- All Google Cloud resources stay in `us-central1`.
+- All Google Cloud resources stay in `us-central1`, except the workload identity pool, which exists only in `global`.
 
 ## Repository structure
 
@@ -29,7 +30,8 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching and the
 - `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
 - `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect and bucket name.
 - `scripts/`: one script per task (exploration, checks, reference tables).
-- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`).
+- `.github/workflows/collect.yml`: scheduled and manual collection (`scripts/run_collection.py`).
+- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`).
 - `data/`: local data, gitignored. Never commit API data.
 
 ## Data source
