@@ -12,3 +12,4 @@ wheels/
 
 /data
 scripts/scratch.py
+.vscode/
