@@ -10,9 +10,9 @@
 #
 # The job is created or updated on every run, so its settings always match
 # this script. The scheduler job is created only if it is missing, and is
-# paused right after creation: GitHub Actions keeps collecting until the
-# switch-over. An existing scheduler job is skipped, so its paused or enabled
-# state never changes here.
+# paused right after creation, so a new schedule starts only after the job
+# has been checked. An existing scheduler job is skipped, so its paused or
+# enabled state never changes here.
 
 set -euo pipefail
 
@@ -123,5 +123,8 @@ SCHEDULER_STATE="$(gcloud scheduler jobs describe "$SCHEDULER_JOB_NAME" \
 
 echo
 echo "Done. Deployed image: $IMAGE_DIGEST"
-echo "Scheduler state: $SCHEDULER_STATE (PAUSED until the switch-over from GitHub Actions)"
+echo "Scheduler state: $SCHEDULER_STATE"
+if [[ "$SCHEDULER_STATE" == "PAUSED" ]]; then
+    echo "Resume it with: gcloud scheduler jobs resume $SCHEDULER_JOB_NAME --location $REGION"
+fi
 echo "Run the job once by hand: gcloud run jobs execute $JOB_NAME --region $REGION --wait"

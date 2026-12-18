@@ -9,14 +9,14 @@ Planned features, in order:
 2. Price forecasting with uncertainty intervals (when to buy).
 3. Crafting profitability advisor (whether a craft is worth it after auction house fees).
 
-Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Scheduled collection is moving from GitHub Actions to a Cloud Run job; the GitHub Actions workflow stays active until the Cloud Run job is verified. Check the repository before assuming a module or config is present.
+Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Scheduled collection runs as a Cloud Run job; the GitHub Actions workflow remains for manual runs only. Check the repository before assuming a module or config is present.
 
 ## Architecture and stack
 
 - Python, managed with uv; package code in `src/forever_ah_pipeline/`.
-- Collection (current): GitHub Actions workflow at minutes 15 and 45 of every hour (UTC) and on demand. Actions are pinned to full commit SHAs. It stays active until the Cloud Run job below is verified.
-- Collection (target): Cloud Run job `collect-snapshots` in `us-central1`, started by the Cloud Scheduler job `collect-snapshots-schedule` at minutes 15 and 45 (UTC). The scheduler job is created paused and resumed at the switch-over. One retry, 10-minute timeout per attempt (a failed execution ends before the next run), 1 vCPU, 1 GiB. Setup: `infra/setup_cloud_run.sh` once, then `infra/deploy_cloud_run_job.sh` for every new image.
+- Scheduled collection: Cloud Run job `collect-snapshots` in `us-central1`, started by the Cloud Scheduler job `collect-snapshots-schedule` at minutes 15 and 45 of every hour (UTC). `infra/deploy_cloud_run_job.sh` creates the scheduler job paused only if it is missing; the existing one is enabled. One retry, 10-minute timeout per attempt (a failed execution ends before the next run), 1 vCPU, 1 GiB. Setup: `infra/setup_cloud_run.sh` once, then `infra/deploy_cloud_run_job.sh` for every new image.
 - Container image: built locally from `Dockerfile` (base images pinned by digest), pushed to the Artifact Registry repository `forever-ah-pipeline` (`us-central1`, image `collector`, tagged with the git short SHA) and deployed by digest. A cleanup policy (`infra/artifact_cleanup_policy.json`) keeps the 2 most recent versions, so push only images that get deployed. Vulnerability scanning stays off (billed per image).
+- Manual collection: GitHub Actions workflow, on demand only (`workflow_dispatch`); its schedule is commented out. Actions are pinned to full commit SHAs.
 - Cloud Run service accounts: `snapshot-collector-job` runs the job (`roles/storage.objectUser` on the raw bucket, `roles/secretmanager.secretAccessor` on the two secrets only); `snapshot-scheduler` starts it (`roles/run.invoker` on the job only). Neither has project-level roles.
 - Google Cloud access from GitHub Actions: Workload Identity Federation, limited to this repository and the `main` branch; no service account keys. The service account `snapshot-collector` has access to the raw snapshot bucket only.
 - Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`. Object path: `raw/endpoint={endpoint}/house={house_id}/date={YYYY-MM-DD}/{YYYYMMDDTHHMMSSZ}.json.gz`, with date and time taken from `Last-Modified` in UTC.
@@ -33,7 +33,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
 - `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect and bucket name.
 - `scripts/`: one script per task (exploration, checks, reference tables).
-- `.github/workflows/collect.yml`: scheduled and manual collection (`scripts/run_collection.py`).
+- `.github/workflows/collect.yml`: manual collection on demand (`scripts/run_collection.py`); scheduled collection runs in Cloud Run.
 - `Dockerfile`: collector image for the Cloud Run job (two-stage build with uv, non-root user, no secrets).
 - `.dockerignore`: allowlist; the build context holds only the files the `Dockerfile` copies.
 - `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`, `setup_cloud_run.sh`, `deploy_cloud_run_job.sh`, `artifact_cleanup_policy.json`).

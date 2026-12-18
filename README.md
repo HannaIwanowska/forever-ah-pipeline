@@ -8,7 +8,7 @@ An end-to-end data and machine learning pipeline for auction house prices in WoW
 
 ```mermaid
 flowchart LR
-    sched["GitHub Actions<br/>scheduled run"] --> collector["Collector<br/>scripts/run_collection.py"]
+    sched["Cloud Scheduler<br/>:15 and :45 UTC"] --> collector["Cloud Run job<br/>scripts/run_collection.py"]
     api["Battle.net<br/>Game Data API"] --> collector
     collector --> raw[("Cloud Storage<br/>raw snapshots")]
     raw -.-> bq[("BigQuery<br/>price aggregates")]
@@ -37,19 +37,21 @@ The pipeline follows an ELT approach: raw API responses are stored unchanged, an
 Design choices:
 
 - **Retries:** transient errors (429 and 5xx) are retried with exponential backoff, respecting `Retry-After`. Authentication and not-found errors fail immediately.
-- **Partial failures:** a failed auction house or endpoint does not block the others. The run saves what it can, keeps the old state for the failed combinations and exits with code 1, so the next run retries them.
+- **Partial failures:** a failed auction house or endpoint does not block the others. The run saves what it can, keeps the old state for the failed combinations and exits with code 1. Cloud Run then retries the execution once; unchanged combinations return `304`, so the retry fetches only the failed ones.
 - **Idempotent storage:** a snapshot always maps to the same path, so a repeated run overwrites instead of duplicating.
 - **Retention:** a bucket lifecycle rule deletes raw snapshots after 29 days, within the API terms (see [Data and terms of use](#data-and-terms-of-use)).
 
 ## Infrastructure and security
 
-- **Scheduling:** a GitHub Actions workflow (`.github/workflows/collect.yml`) runs at minutes 15 and 45 of every hour (UTC) and on demand. Runs never overlap, and each run is limited to 15 minutes.
-- **No service account keys:** the workflow authenticates to Google Cloud with Workload Identity Federation. GitHub issues a short-lived OIDC token, and Google Cloud exchanges it for temporary credentials only for this repository's `main` branch.
-- **Least privilege:** the service account has access to the raw snapshot bucket only, with no project-level roles.
+- **Scheduling:** Cloud Scheduler starts a Cloud Run job at minutes 15 and 45 of every hour (UTC). A failed execution is retried once, and each attempt is limited to 10 minutes, so even a failed execution ends before the next run.
+- **Manual runs:** a GitHub Actions workflow (`.github/workflows/collect.yml`) runs the same collection on demand.
+- **Container image:** built from the `Dockerfile` (two-stage build with uv, base images pinned by digest, non-root user), stored in Artifact Registry and deployed by digest. A cleanup policy keeps only the two most recent images.
+- **Least privilege:** each service account has only the access it needs, with no project-level roles. The Cloud Run job's account can use the raw snapshot bucket and read the two API secrets; the scheduler's account can only start this job.
+- **No service account keys:** the GitHub Actions workflow authenticates to Google Cloud with Workload Identity Federation. GitHub issues a short-lived OIDC token, and Google Cloud exchanges it for temporary credentials only for this repository's `main` branch.
 - **Pinned actions:** third-party actions are pinned to full commit SHAs.
-- **Secrets:** API credentials live in a local `.env` file (never committed) and in GitHub Actions secrets.
+- **Secrets:** API credentials live in Secret Manager for the Cloud Run job (its configuration holds only references to them), in GitHub Actions secrets for manual runs and in a local `.env` file (never committed). A `.dockerignore` allowlist keeps them out of the container image.
 
-Setup scripts for the bucket and Workload Identity Federation are in `infra/`.
+Setup scripts for the bucket, Workload Identity Federation and Cloud Run are in `infra/`.
 
 ## Repository structure
 
@@ -59,7 +61,8 @@ scripts/                   entry points and exploration scripts
 config/                    collection settings (region, ruleset, auction houses, bucket)
 infra/                     Google Cloud setup scripts
 tests/                     pytest tests
-.github/workflows/         scheduled collection workflow
+.github/workflows/         manual collection workflow
+Dockerfile                 container image for the Cloud Run job
 ```
 
 ## Running locally
@@ -79,11 +82,11 @@ uv run scripts/run_collection.py            # collects new snapshots into the bu
 ## Roadmap
 
 - [x] Automated collection of raw snapshots
+- [x] Containerised collection on Cloud Run
 - [ ] Price aggregates per item and snapshot in BigQuery
 - [ ] Exploratory data analysis
 - [ ] Price anomaly detection and forecasting models
 - [ ] Serving predictions
-- [ ] Containerised collection on Cloud Run
 - [ ] CI/CD
 - [ ] Data and model drift monitoring
 
