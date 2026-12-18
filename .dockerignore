@@ -1,0 +1,18 @@
+# Allowlist: the build context holds only the files the Dockerfile copies.
+# Everything else stays on this machine: .env and other secrets, local API
+# data (data/), git history, virtual environments and editor settings.
+*
+
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!scripts/run_collection.py
+!config/collection.yaml
+
+# Always excluded, even if an allow rule above is widened later.
+# Later rules win, so these lines must stay at the end.
+**/.env
+**/.env.*
+**/__pycache__
+**/*.py[oc]
