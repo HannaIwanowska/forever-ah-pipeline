@@ -1,11 +1,11 @@
 name: Collect auction snapshots
 
 on:
-  schedule:
-    # UTC. 
-    # Minutes 15 and 45 avoid the top of the hour, when GitHub is most
-    # likely to delay or drop scheduled runs.
-    - cron: '15,45 * * * *'
+  # schedule:
+  #   # UTC. 
+  #   # Minutes 15 and 45 avoid the top of the hour, when GitHub is most
+  #   # likely to delay or drop scheduled runs.
+  #   - cron: '15,45 * * * *'
   workflow_dispatch:
 
 # Permissions not listed here are set to none.

@@ -9,18 +9,21 @@ Planned features, in order:
 2. Price forecasting with uncertainty intervals (when to buy).
 3. Crafting profitability advisor (whether a craft is worth it after auction house fees).
 
-Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Check the repository before assuming a module or config is present.
+Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Scheduled collection runs as a Cloud Run job; the GitHub Actions workflow remains for manual runs only. Check the repository before assuming a module or config is present.
 
 ## Architecture and stack
 
 - Python, managed with uv; package code in `src/forever_ah_pipeline/`.
-- Collection: GitHub Actions workflow at minutes 15 and 45 of every hour (UTC) and on demand. Actions are pinned to full commit SHAs.
+- Scheduled collection: Cloud Run job `collect-snapshots` in `us-central1`, started by the Cloud Scheduler job `collect-snapshots-schedule` at minutes 15 and 45 of every hour (UTC). `infra/deploy_cloud_run_job.sh` creates the scheduler job paused only if it is missing; the existing one is enabled. One retry, 10-minute timeout per attempt (a failed execution ends before the next run), 1 vCPU, 1 GiB. Setup: `infra/setup_cloud_run.sh` once, then `infra/deploy_cloud_run_job.sh` for every new image.
+- Container image: built locally from `Dockerfile` (base images pinned by digest), pushed to the Artifact Registry repository `forever-ah-pipeline` (`us-central1`, image `collector`, tagged with the git short SHA) and deployed by digest. A cleanup policy (`infra/artifact_cleanup_policy.json`) keeps the 2 most recent versions, so push only images that get deployed. Vulnerability scanning stays off (billed per image).
+- Manual collection: GitHub Actions workflow, on demand only (`workflow_dispatch`); its schedule is commented out. Actions are pinned to full commit SHAs.
+- Cloud Run service accounts: `snapshot-collector-job` runs the job (`roles/storage.objectUser` on the raw bucket, `roles/secretmanager.secretAccessor` on the two secrets only); `snapshot-scheduler` starts it (`roles/run.invoker` on the job only). Neither has project-level roles.
 - Google Cloud access from GitHub Actions: Workload Identity Federation, limited to this repository and the `main` branch; no service account keys. The service account `snapshot-collector` has access to the raw snapshot bucket only.
 - Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`. Object path: `raw/endpoint={endpoint}/house={house_id}/date={YYYY-MM-DD}/{YYYYMMDDTHHMMSSZ}.json.gz`, with date and time taken from `Last-Modified` in UTC.
 - Collection state: `state/last_modified.json` in the bucket, mapping `{house_id}/{endpoint}` to the last `Last-Modified` header.
 - Aggregates: BigQuery in `us-central1`, one row per snapshot, house and item, in a table partitioned by snapshot date with 30-day partition expiration (planned).
 - Later stages: MLflow, FastAPI, Docker, Google Cloud Run, CI/CD in GitHub Actions, data drift monitoring with explicit retraining criteria.
-- All Google Cloud resources stay in `us-central1`, except the workload identity pool, which exists only in `global`.
+- All Google Cloud resources stay in `us-central1`, except the workload identity pool, which exists only in `global`, and the Secret Manager secrets, which are global resources (Cloud Run does not support regional secrets) with user-managed replication in `us-central1` only.
 
 ## Repository structure
 
@@ -30,8 +33,10 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
 - `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect and bucket name.
 - `scripts/`: one script per task (exploration, checks, reference tables).
-- `.github/workflows/collect.yml`: scheduled and manual collection (`scripts/run_collection.py`).
-- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`).
+- `.github/workflows/collect.yml`: manual collection on demand (`scripts/run_collection.py`); scheduled collection runs in Cloud Run.
+- `Dockerfile`: collector image for the Cloud Run job (two-stage build with uv, non-root user, no secrets).
+- `.dockerignore`: allowlist; the build context holds only the files the `Dockerfile` copies.
+- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`, `setup_cloud_run.sh`, `deploy_cloud_run_job.sh`, `artifact_cleanup_policy.json`).
 - `data/`: local data, gitignored. Never commit API data.
 
 ## Data source
@@ -58,6 +63,8 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 ## Secrets
 
 - Credentials live in `.env` (`CLIENT_ID`, `CLIENT_SECRET`), which is gitignored. `.env.example` lists the required variables without values.
+- In Cloud Run, the job gets them from the Secret Manager secrets `forever-ah-client-id` and `forever-ah-client-secret`, which the maintainer adds in the Google Cloud console. The job configuration holds only references to them.
+- Secrets never go into a container image: `.dockerignore` is an allowlist, the `Dockerfile` copies files by name, and the local container test mounts `.env` read-only at run time.
 - Never read, print, log or echo secrets or access tokens, and never include them in code, tests, commit messages or output.
 - Access to `.env` is blocked in `.claude/settings.json`. Do not try to work around it; if a task seems to require the values, stop and ask.
 
@@ -68,6 +75,12 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - Run a script: `uv run scripts/<name>.py`
 - Check conditional fetching end to end: `uv run scripts/check_conditional_fetch.py`
 - Run tests: `uv run pytest`
+- Build the collector image: `docker build --platform linux/amd64 --provenance=false -t forever-ah-collector:local .`
+- Run the image locally against the real bucket, with `.env` and gcloud credentials mounted read-only at run time:
+  `docker run --rm --mount "type=bind,src=$PWD\.env,dst=/app/.env,readonly" --mount "type=bind,src=$env:APPDATA\gcloud\application_default_credentials.json,dst=/tmp/adc.json,readonly" -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json -e GOOGLE_CLOUD_PROJECT=<PROJECT_ID> forever-ah-collector:local`
+- Push the image (after committing, so the tag matches the code): `$tag = git rev-parse --short HEAD`, then `docker tag forever-ah-collector:local us-central1-docker.pkg.dev/<PROJECT_ID>/forever-ah-pipeline/collector:$tag` and `docker push` of the same name.
+- Deploy the pushed image (Git Bash): `bash infra/deploy_cloud_run_job.sh <PROJECT_ID> <TAG>`
+- Run the Cloud Run job once: `gcloud run jobs execute collect-snapshots --region us-central1 --wait`
 - Environment: Windows, PowerShell. Use PowerShell syntax in suggested commands; `infra/*.sh` scripts run in Git Bash or Cloud Shell.
 
 ## Code conventions
