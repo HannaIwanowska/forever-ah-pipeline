@@ -1,5 +1,9 @@
 import pandas as pd
 import numpy as np
+from datetime import datetime
+
+PERCENTILES = {"p05_price": 0.05, "p10_price": 0.10, "p15_price": 0.15, "p20_price": 0.20, "median_price": 0.5}
+KEYS = ["item_id", "variant_key"]
 
 
 def offers_to_frame(snapshot: dict, endpoint: str) -> pd.DataFrame:
@@ -38,35 +42,22 @@ def weighted_quantile(prices: pd.Series, weights: pd.Series, q: float) -> float:
     return float(sorted_prices[index])
 
 
-def summarize_group(group: pd.DataFrame) -> pd.Series:
-    """Miary dla ofert jednego przedmiotu i wariantu."""
-    # cheapest = group.loc[group["unit_price"].idxmin()]   # wiersz najtańszej oferty
-    # time_left_counts = group["time_left"].value_counts()  # np. {"LONG": 5, "SHORT": 2}
+def aggregate_offers(offers: pd.DataFrame, snapshot_ts: datetime, house_id: int, endpoint: str) -> pd.DataFrame:
+    df = offers.sort_values(KEYS + ["unit_price"])
+    df["cum_qty"] = df.groupby(KEYS)["quantity"].cumsum()          # TODO: suma narastająca w grupie
+    df["total_qty"] = df.groupby(KEYS)["quantity"].transform("sum")  # TODO: łączna liczba sztuk w grupie, w każdym wierszu
 
-    return pd.Series({
-        "min_price": group["unit_price"].min(),
-        "p05_price": weighted_quantile(group["unit_price"], group["quantity"], 0.05),
-        "p10_price": weighted_quantile(group["unit_price"], group["quantity"], 0.1),
-        "p15_price": weighted_quantile(group["unit_price"], group["quantity"], 0.15),
-        "p20_price": weighted_quantile(group["unit_price"], group["quantity"], 0.2),
-        "median_price": weighted_quantile(group["unit_price"], group["quantity"], 0.5), 
-        "total_quantity": group["quantity"].sum(), 
-        "n_offers": len(group),
-        # "time_left_of_cheapest": cheapest["time_left"],
-        # "n_short": int(time_left_counts.get("SHORT", 0)),
-        # "n_medium": int(time_left_counts.get("MEDIUM", 0)),
-        # "n_long": int(time_left_counts.get("LONG", 0)),
-        # "n_very_long": int(time_left_counts.get("VERY_LONG", 0)),
-    })
-
-
-def aggregate_offers(offers: pd.DataFrame, snapshot_ts: str, house_id: int, endpoint: str) -> pd.DataFrame:
-    aggregated = (
-        offers.groupby(["item_id", "variant_key"])
-        .apply(summarize_group)
-        .reset_index()  # item_id i variant_key z indeksu z powrotem do kolumn
+    result = df.groupby(KEYS).agg(
+        min_price=("unit_price", "min"),
+        total_quantity=("quantity", "sum"),   # TODO
+        n_offers=("unit_price", "size"),
     )
-    aggregated["snapshot_ts"] = snapshot_ts
-    aggregated["house_id"] = house_id
-    aggregated["endpoint"] = endpoint
-    return aggregated
+    for column, q in PERCENTILES.items():
+        reached = df[df["cum_qty"] >= q * df["total_qty"]]                 # TODO: wiersze, gdzie suma narastająca >= q * łączna liczba sztuk
+        result[column] = reached.groupby(KEYS)["unit_price"].first()
+
+    result = result.reset_index()
+    result["snapshot_ts"] = snapshot_ts
+    result["house_id"] = house_id
+    result["endpoint"] = endpoint
+    return result
