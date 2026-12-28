@@ -38,7 +38,7 @@ def save_snapshot(bucket: Bucket, snapshot: Snapshot) -> str:
     timestamp = snapshot.last_modified.astimezone(timezone.utc)
     path = (
         f"raw/endpoint={snapshot.endpoint}/house={snapshot.house_id}/"
-        f"date={timestamp:%Y-%m-%d}/{timestamp:SNAPSHOT_TS_FORMAT}.json.gz"
+        f"date={timestamp:%Y-%m-%d}/{timestamp.strftime(SNAPSHOT_TS_FORMAT)}.json.gz"
     )
     payload = gzip.compress(json.dumps(snapshot.data).encode("utf-8"))
     bucket.blob(path).upload_from_string(payload, content_type="application/gzip")
