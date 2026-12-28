@@ -1,20 +1,20 @@
+import logging
+import sys
 from pathlib import Path
-import gzip
-import json
 
-from forever_ah_pipeline.storage import parse_snapshot_path, aggregates_path, load_snapshot
-from forever_ah_pipeline.aggregate import offers_to_frame, aggregate_offers
+from forever_ah_pipeline.pipeline import run_aggregation
 
 RAW_DIR = Path("data/raw")
 OUT_DIR = Path("data")
 
+logger = logging.getLogger(__name__)
 
-for raw_path in sorted(RAW_DIR.glob("**/*.json.gz")):
-    info = parse_snapshot_path(raw_path.relative_to("data"))
-    snapshot = load_snapshot(raw_path)
-    offers = offers_to_frame(snapshot, info.endpoint)
-    agg = aggregate_offers(offers, info.snapshot_ts, info.house_id, info.endpoint)
-    out_path = OUT_DIR / aggregates_path(info)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    agg.to_parquet(out_path, index=False)
-    print("Saved", out_path, len(agg), "rows")
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    saved_paths, failed_paths = run_aggregation(raw_dir=RAW_DIR, out_dir=OUT_DIR)
+    for path in saved_paths:
+        logger.info("Aggregates saved into: %s", path)
+    if failed_paths:
+        logger.error("Aggregation failed for: %s", ", ".join(str(path) for path in failed_paths))
+        sys.exit(1)
