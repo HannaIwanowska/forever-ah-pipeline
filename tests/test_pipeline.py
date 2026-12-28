@@ -1,10 +1,14 @@
-"""Per-combination error handling in run_collection, without network or GCS."""
+"""Error handling in run_collection (per house and endpoint) and run_aggregation (per snapshot),
+without network or GCS."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
 import requests
 from google.cloud.storage import Bucket
@@ -137,3 +141,100 @@ def test_not_modified_is_neither_saved_nor_failed(monkeypatch, storage):
     assert failed_keys == []
     assert saved_paths == ["path/111/auctions", "path/111/commodities", "path/114/commodities"]
     assert storage.saved_states[0]["114/auctions"] == OLD_HEADER
+
+
+# --- run_aggregation ---------------------------------------------------------
+
+# Valid in both endpoints: commodities read unit_price, auctions read buyout.
+VALID_ENTRY = {"item": {"id": 765}, "quantity": 1, "unit_price": 100, "buyout": 100}
+INVALID_ENTRY = {"item": {"id": 765}, "quantity": 0, "unit_price": 100, "buyout": 100}
+
+
+def aggregate(tmp_path: Path) -> tuple[list[Path], list[Path]]:
+    return pipeline.run_aggregation(raw_dir=tmp_path / "raw", out_dir=tmp_path / "out")
+
+
+def test_aggregates_are_saved_under_path_of_snapshot_time(tmp_path, write_snapshot):
+    write_snapshot(tmp_path / "raw", [VALID_ENTRY], when=datetime(2026, 12, 20, 3, 2, 34, tzinfo=timezone.utc))
+
+    saved_paths, failed_paths = aggregate(tmp_path)
+
+    expected = tmp_path / "out/aggregates/endpoint=commodities/house=111/date=2026-12-20/20261220T030234Z.parquet"
+    assert saved_paths == [expected]
+    assert failed_paths == []
+    assert expected.is_file()
+
+
+@pytest.mark.parametrize(
+    ("n_entries", "n_invalid", "level", "n_saved"),
+    [
+        pytest.param(100, 0, logging.INFO, 1, id="no_invalid"),
+        pytest.param(200, 1, logging.INFO, 1, id="below_1_percent"),
+        pytest.param(100, 1, logging.WARNING, 1, id="exactly_1_percent"),
+        pytest.param(20, 1, logging.WARNING, 1, id="exactly_5_percent"),
+        pytest.param(100, 6, logging.ERROR, 0, id="above_5_percent"),
+    ],
+)
+def test_log_level_and_saving_depend_on_share_of_invalid_entries(
+    tmp_path, write_snapshot, caplog, n_entries, n_invalid, level, n_saved
+):
+    entries = [INVALID_ENTRY] * n_invalid + [VALID_ENTRY] * (n_entries - n_invalid)
+    raw_path = write_snapshot(tmp_path / "raw", entries)
+    caplog.set_level(logging.INFO, logger="forever_ah_pipeline.pipeline")
+
+    saved_paths, failed_paths = aggregate(tmp_path)
+
+    # Exactly one log line about the snapshot, at the level set by the share of invalid entries.
+    snapshot_records = [record for record in caplog.records if str(raw_path) in record.getMessage()]
+    assert [record.levelno for record in snapshot_records] == [level]
+    assert len(saved_paths) == n_saved
+    assert len(failed_paths) == 1 - n_saved
+
+
+def test_snapshot_above_5_percent_invalid_is_not_saved(tmp_path, write_snapshot):
+    raw_path = write_snapshot(tmp_path / "raw", [INVALID_ENTRY] + [VALID_ENTRY] * 9)
+
+    saved_paths, failed_paths = aggregate(tmp_path)
+
+    assert saved_paths == []
+    assert failed_paths == [raw_path]
+    assert list((tmp_path / "out").rglob("*.parquet")) == []
+
+
+def test_rerun_overwrites_aggregates_instead_of_duplicating(tmp_path, write_snapshot):
+    # The first check finds only the 03:00 snapshot; the second one finds the 04:00 one as well.
+    write_snapshot(tmp_path / "raw", [VALID_ENTRY], when=datetime(2026, 12, 20, 3, 0, tzinfo=timezone.utc))
+    aggregate(tmp_path)
+    write_snapshot(tmp_path / "raw", [VALID_ENTRY], when=datetime(2026, 12, 20, 4, 0, tzinfo=timezone.utc))
+
+    _, failed_paths = aggregate(tmp_path)
+
+    assert failed_paths == []
+    files = sorted((tmp_path / "out").rglob("*.parquet"))
+    assert [file.name for file in files] == ["20261220T030000Z.parquet", "20261220T040000Z.parquet"]
+    rows = pd.concat([pd.read_parquet(file) for file in files])
+    assert len(rows) == 2
+    assert not rows.duplicated(["snapshot_ts", "house_id", "endpoint", "item_id", "variant_key"]).any()
+
+
+@pytest.mark.parametrize(
+    ("bad_endpoint", "good_endpoint"),
+    [
+        pytest.param("commodities", "auctions", id="bad_commodities"),
+        # Snapshots are processed in sorted path order, auctions first:
+        # this case checks that the loop goes on after a rejected snapshot.
+        pytest.param("auctions", "commodities", id="bad_auctions"),
+    ],
+)
+def test_rejected_snapshot_of_one_endpoint_does_not_stop_the_other(
+    tmp_path, write_snapshot, bad_endpoint, good_endpoint
+):
+    bad_path = write_snapshot(tmp_path / "raw", [INVALID_ENTRY] + [VALID_ENTRY] * 9, endpoint=bad_endpoint)
+    write_snapshot(tmp_path / "raw", [VALID_ENTRY] * 10, endpoint=good_endpoint)
+
+    saved_paths, failed_paths = aggregate(tmp_path)
+
+    assert failed_paths == [bad_path]
+    assert saved_paths == [
+        tmp_path / f"out/aggregates/endpoint={good_endpoint}/house=111/date=2026-12-20/20261220T030234Z.parquet"
+    ]
