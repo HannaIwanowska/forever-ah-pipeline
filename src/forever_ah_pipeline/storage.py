@@ -57,11 +57,18 @@ def parse_snapshot_path(path: PurePath) -> SnapshotInfo:
         if "=" in part:
             key, value = part.split("=", 1)
             fields[key] = value
+    for key in ("endpoint", "house"):
+        if key not in fields:
+            raise ValueError(f"Snapshot path has no {key}= part: {path}")
     ts_text = path.name.removesuffix(".json.gz")
+    try:
+        snapshot_ts = datetime.strptime(ts_text, SNAPSHOT_TS_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError as error:
+        raise ValueError(f"Snapshot file name is not a {SNAPSHOT_TS_FORMAT} timestamp: {path}") from error
     return SnapshotInfo(
         endpoint=fields["endpoint"],
-        house_id=int(fields["house"]), 
-        snapshot_ts = datetime.strptime(ts_text, SNAPSHOT_TS_FORMAT).replace(tzinfo=timezone.utc)
+        house_id=int(fields["house"]),
+        snapshot_ts=snapshot_ts,
     )
 
 
