@@ -2,7 +2,7 @@
 
 An end-to-end data and machine learning pipeline for auction house prices in WoW: Forever (EU). It collects hourly snapshots of the auction house from the Battle.net Game Data API and stores them in Google Cloud. The next stages turn them into price aggregates, anomaly detection and price forecasts for crafting materials.
 
-**Status:** in development. Automated collection runs in production; aggregation and modelling are next (see [Roadmap](#roadmap)).
+**Status:** in development. Automated collection runs in production and price aggregation runs locally; loading the aggregates into BigQuery and modelling are next (see [Roadmap](#roadmap)).
 
 ## Architecture
 
@@ -39,19 +39,19 @@ Design choices:
 - **Retries:** transient errors (429 and 5xx) are retried with exponential backoff, respecting `Retry-After`. Authentication and not-found errors fail immediately.
 - **Partial failures:** a failed auction house or endpoint does not block the others. The run saves what it can, keeps the old state for the failed combinations and exits with code 1. Cloud Run then retries the execution once; unchanged combinations return `304`, so the retry fetches only the failed ones.
 - **Idempotent storage:** a snapshot always maps to the same path, so a repeated run overwrites instead of duplicating.
-- **Retention:** a bucket lifecycle rule deletes raw snapshots after 29 days, within the API terms (see [Data and terms of use](#data-and-terms-of-use)).
+- **Retention:** a bucket lifecycle rule deletes raw snapshots after 29 days, and partitions of the BigQuery price table expire after 28 days, within the API terms (see [Data and terms of use](#data-and-terms-of-use)).
 
 ## Infrastructure and security
 
 - **Scheduling:** Cloud Scheduler starts a Cloud Run job at minutes 15 and 45 of every hour (UTC). A failed execution is retried once, and each attempt is limited to 10 minutes, so even a failed execution ends before the next run.
 - **Manual runs:** a GitHub Actions workflow (`.github/workflows/collect.yml`) runs the same collection on demand.
 - **Container image:** built from the `Dockerfile` (two-stage build with uv, base images pinned by digest, non-root user), stored in Artifact Registry and deployed by digest. A cleanup policy keeps only the two most recent images.
-- **Least privilege:** each service account has only the access it needs, with no project-level roles. The Cloud Run job's account can use the raw snapshot bucket and read the two API secrets; the scheduler's account can only start this job.
+- **Least privilege:** each service account has only the access it needs, with no project-level roles, except `bigquery.jobUser` for the aggregation account, which cannot be granted more narrowly. The Cloud Run job's account can use the raw snapshot bucket and read the two API secrets; the scheduler's account can only start this job.
 - **No service account keys:** the GitHub Actions workflow authenticates to Google Cloud with Workload Identity Federation. GitHub issues a short-lived OIDC token, and Google Cloud exchanges it for temporary credentials only for this repository's `main` branch.
 - **Pinned actions:** third-party actions are pinned to full commit SHAs.
 - **Secrets:** API credentials live in Secret Manager for the Cloud Run job (its configuration holds only references to them), in GitHub Actions secrets for manual runs and in a local `.env` file (never committed). A `.dockerignore` allowlist keeps them out of the container image.
 
-Setup scripts for the bucket, Workload Identity Federation and Cloud Run are in `infra/`.
+Setup scripts for the bucket, Workload Identity Federation, Cloud Run and BigQuery are in `infra/`.
 
 ## Repository structure
 
