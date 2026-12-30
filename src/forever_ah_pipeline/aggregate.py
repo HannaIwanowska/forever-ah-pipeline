@@ -103,7 +103,7 @@ def offers_to_frame(snapshot: dict, endpoint: str) -> tuple[pd.DataFrame, OfferS
             if "buyout" not in auction:
                 stats.skipped_bids += 1
                 continue
-            unit_price = auction["buyout"] / auction["quantity"]
+            unit_price = auction["buyout"] // auction["quantity"]
             variant_key = ",".join(str(b) for b in sorted(item.get("bonus_lists", [])))
 
         rows.append({
