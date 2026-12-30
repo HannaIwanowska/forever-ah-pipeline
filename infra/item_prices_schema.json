@@ -1,0 +1,15 @@
+[
+  {"name": "item_id", "type": "INT64", "mode": "NULLABLE", "description": "Item ID from the API"},
+  {"name": "variant_key", "type": "STRING", "mode": "NULLABLE", "description": "Sorted, comma-separated bonus list IDs of the item; empty for commodities and items without bonuses"},
+  {"name": "min_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price, in copper"},
+  {"name": "total_quantity", "type": "INT64", "mode": "NULLABLE", "description": "Number of units offered"},
+  {"name": "n_offers", "type": "INT64", "mode": "NULLABLE", "description": "Number of offers"},
+  {"name": "p05_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price at or below which at least 5% of the units are offered, in copper"},
+  {"name": "p10_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price at or below which at least 10% of the units are offered, in copper"},
+  {"name": "p15_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price at or below which at least 15% of the units are offered, in copper"},
+  {"name": "p20_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price at or below which at least 20% of the units are offered, in copper"},
+  {"name": "median_price", "type": "INT64", "mode": "NULLABLE", "description": "Lowest unit price at or below which at least 50% of the units are offered, in copper"},
+  {"name": "snapshot_ts", "type": "TIMESTAMP", "mode": "NULLABLE", "description": "Snapshot time (Last-Modified header), UTC; partitioning column"},
+  {"name": "house_id", "type": "INT64", "mode": "NULLABLE", "description": "Auction house ID: 111 Alliance, 114 Horde"},
+  {"name": "endpoint", "type": "STRING", "mode": "NULLABLE", "description": "API endpoint of the snapshot: auctions or commodities"}
+]

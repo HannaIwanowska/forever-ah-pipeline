@@ -1,15 +1,19 @@
 """Entry validation and counts in offers_to_frame, and the aggregates of aggregate_offers."""
 
+import json
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 from forever_ah_pipeline.aggregate import OFFER_COLUMNS, PERCENTILES, WRONG_TYPE, aggregate_offers, offers_to_frame, weighted_quantile
 
 SNAPSHOT_TS = datetime(2026, 12, 20, 3, 0, tzinfo=timezone.utc)
 VALID_COMMODITY = {"item": {"id": 765}, "quantity": 1, "unit_price": 100}
+TABLE_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "infra" / "item_prices_schema.json"
 
 
 def offer_frame(rows: list[tuple[int, str, int, int]]) -> pd.DataFrame:
@@ -216,6 +220,42 @@ def test_items_and_variants_are_aggregated_separately():
     assert (result["snapshot_ts"] == SNAPSHOT_TS).all()
     assert (result["house_id"] == 114).all()
     assert (result["endpoint"] == "auctions").all()
+
+
+# --- BigQuery table schema ---------------------------------------------------
+
+
+def bigquery_type(arrow_type: pa.DataType) -> str:
+    """BigQuery type of a Parquet column; any other type is returned under its Arrow name."""
+    if pa.types.is_int64(arrow_type):
+        return "INT64"
+    if pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type):
+        return "STRING"
+    # The table stores points in time, so a timestamp without a time zone does not match.
+    if pa.types.is_timestamp(arrow_type) and arrow_type.tz is not None:
+        return "TIMESTAMP"
+    return str(arrow_type)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "entry"),
+    [
+        pytest.param("commodities", {"item": {"id": 765}, "quantity": 2, "unit_price": 100}, id="commodities"),
+        # 101 / 2 is not a whole number, so the unit price has to be rounded.
+        pytest.param("auctions", {"item": {"id": 765}, "quantity": 2, "buyout": 101}, id="auctions"),
+    ],
+)
+def test_aggregates_match_bigquery_table_schema(endpoint, entry):
+    table_schema = json.loads(TABLE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    expected = {column["name"]: column["type"] for column in table_schema}
+
+    # Start from a snapshot, because the type of the prices is decided in offers_to_frame.
+    offers, _ = offers_to_frame({"auctions": [entry]}, endpoint)
+    result = aggregate_offers(offers, SNAPSHOT_TS, 111, endpoint)
+
+    # Column order is not compared: Parquet columns are matched by name.
+    parquet_schema = pa.Schema.from_pandas(result, preserve_index=False)
+    assert {column.name: bigquery_type(column.type) for column in parquet_schema} == expected
 
 
 # --- weighted_quantile -------------------------------------------------------
