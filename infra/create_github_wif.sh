@@ -88,9 +88,12 @@ fi
 echo "5/6 Granting the service account access to the bucket only"
 # objectUser, not objectCreator: the state file is read and overwritten on
 # every run, and overwriting requires storage.objects.delete.
+# --condition=None: required, because deploy_aggregation_job.sh adds a
+# conditional binding to the bucket policy.
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
     --member="serviceAccount:${SERVICE_ACCOUNT_EMAIL}" \
-    --role="roles/storage.objectUser"
+    --role="roles/storage.objectUser" \
+    --condition=None
 
 echo "6/6 Allowing the repository to use the service account"
 # Full name, with the project number: projects/<NUMBER>/locations/global/...

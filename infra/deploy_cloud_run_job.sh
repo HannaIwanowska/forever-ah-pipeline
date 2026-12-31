@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Deploys a pushed collector image as the Cloud Run job and makes sure the
-# Cloud Scheduler trigger exists. Run it after setup_cloud_run.sh, and again
-# after every new image push.
+# Deploys a pushed image as the Cloud Run job that collects snapshots and makes
+# sure its Cloud Scheduler trigger exists. Run it after setup_cloud_run.sh, and
+# again after every new image push.
+#
+# The aggregation job uses the same image: after every push, also run
+# deploy_aggregation_job.sh with the same tag. The registry keeps only the 2
+# most recent versions, so a job left behind would lose its image.
 #
 # Usage: bash deploy_cloud_run_job.sh <PROJECT_ID> <IMAGE_TAG>
 #   PROJECT_ID  Google Cloud project ID
@@ -32,7 +36,7 @@ fi
 
 REGION="us-central1"
 REPOSITORY="forever-ah-pipeline"
-IMAGE_NAME="collector"
+IMAGE_NAME="pipeline"
 JOB_NAME="collect-snapshots"
 SCHEDULER_JOB_NAME="collect-snapshots-schedule"
 # Minutes 15 and 45 of every hour, as in the GitHub Actions workflow.

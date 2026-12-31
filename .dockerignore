@@ -8,6 +8,7 @@
 !README.md
 !src
 !scripts/run_collection.py
+!scripts/run_aggregation.py
 !config/collection.yaml
 
 # Always excluded, even if an allow rule above is widened later.
