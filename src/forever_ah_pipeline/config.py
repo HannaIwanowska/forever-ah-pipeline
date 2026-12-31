@@ -11,6 +11,8 @@ class CollectionConfig:
     houses: dict[int, str]
     endpoints: tuple[str, ...]
     bucket_name: str
+    aggregates_table: str
+    bigquery_location: str
 
     @property
     def api_base(self) -> str:
@@ -31,4 +33,6 @@ def load_config(path: Path) -> CollectionConfig:
         houses=raw["houses"],
         endpoints=raw["endpoints"],
         bucket_name=raw["bucket_name"],
+        aggregates_table=raw["aggregates_table"],
+        bigquery_location=raw["bigquery_location"],
     )
