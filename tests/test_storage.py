@@ -1,14 +1,22 @@
-"""Snapshot and aggregate paths: format, UTC dates and round trips, without GCS."""
+"""Snapshot paths (format, UTC dates), round trips of snapshots and the omitted list, without GCS."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
 from google.cloud.storage import Bucket
 
 from forever_ah_pipeline.collect import Snapshot
-from forever_ah_pipeline.storage import SnapshotInfo, aggregates_path, parse_snapshot_path, save_snapshot
+from forever_ah_pipeline.storage import (
+    SnapshotInfo,
+    load_omitted,
+    load_snapshot,
+    parse_snapshot_path,
+    save_omitted,
+    save_snapshot,
+)
 
 
 def make_snapshot(last_modified: datetime, endpoint: str = "commodities", house_id: int = 111) -> Snapshot:
@@ -63,12 +71,31 @@ def test_path_from_save_snapshot_parses_back_to_same_snapshot():
     assert info == SnapshotInfo(endpoint="auctions", house_id=114, snapshot_ts=last_modified)
 
 
-def test_aggregates_path_matches_raw_snapshot_path():
-    raw_path = PurePosixPath("raw/endpoint=commodities/house=111/date=2026-12-20/20261220T030234Z.json.gz")
+def test_snapshot_saved_as_gzip_is_loaded_with_same_data(bucket):
+    gcs_bucket = cast(Bucket, bucket)
+    snapshot = make_snapshot(datetime(2026, 12, 20, 3, 2, 34, tzinfo=timezone.utc))
+    snapshot.data = {"auctions": [{"item": {"id": 765}, "quantity": 2, "unit_price": 100}]}
 
-    path = aggregates_path(parse_snapshot_path(raw_path))
+    path = save_snapshot(gcs_bucket, snapshot)
 
-    assert path == "aggregates/endpoint=commodities/house=111/date=2026-12-20/20261220T030234Z.parquet"
+    # The first two bytes of every gzip file: the bucket holds compressed data, not plain JSON.
+    assert bucket.files[path].startswith(b"\x1f\x8b")
+    assert load_snapshot(gcs_bucket, path) == snapshot.data
+
+
+def test_omitted_list_is_empty_before_first_rejection(bucket):
+    assert load_omitted(cast(Bucket, bucket)) == {}
+
+
+def test_save_omitted_drops_only_entries_older_than_30_days(bucket):
+    gcs_bucket = cast(Bucket, bucket)
+    now = datetime.now(timezone.utc)
+    recent = {"reason": "recent", "omitted_at": (now - timedelta(days=29)).isoformat()}
+    old = {"reason": "old", "omitted_at": (now - timedelta(days=31)).isoformat()}
+
+    save_omitted(gcs_bucket, {"raw/recent": recent, "raw/old": old})
+
+    assert load_omitted(gcs_bucket) == {"raw/recent": recent}
 
 
 @pytest.mark.parametrize(
