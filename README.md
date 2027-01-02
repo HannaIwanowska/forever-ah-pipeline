@@ -1,8 +1,8 @@
 # Forever Auction House: price analysis and forecasting
 
-An end-to-end data and machine learning pipeline for auction house prices in WoW: Forever (EU). It collects hourly snapshots of the auction house from the Battle.net Game Data API and stores them in Google Cloud. The next stages turn them into price aggregates, anomaly detection and price forecasts for crafting materials.
+An end-to-end data and machine learning pipeline for auction house prices in WoW: Forever (EU). It collects hourly snapshots of the auction house from the Battle.net Game Data API, stores them in Google Cloud and turns them into price aggregates in BigQuery. The next stages add anomaly detection and price forecasts for crafting materials.
 
-**Status:** in development. Automated collection runs in production and price aggregation runs locally; loading the aggregates into BigQuery and modelling are next (see [Roadmap](#roadmap)).
+**Status:** in development. Collection and price aggregation run automatically in production; exploratory analysis and modelling are next (see [Roadmap](#roadmap)).
 
 ## Architecture
 
@@ -11,7 +11,9 @@ flowchart LR
     sched["Cloud Scheduler<br/>:15 and :45 UTC"] --> collector["Cloud Run job<br/>scripts/run_collection.py"]
     api["Battle.net<br/>Game Data API"] --> collector
     collector --> raw[("Cloud Storage<br/>raw snapshots")]
-    raw -.-> bq[("BigQuery<br/>price aggregates")]
+    sched2["Cloud Scheduler<br/>:25 and :55 UTC"] --> aggregator["Cloud Run job<br/>scripts/run_aggregation.py"]
+    raw --> aggregator
+    aggregator --> bq[("BigQuery<br/>price aggregates")]
     bq -.-> model["Models<br/>anomalies, forecasts"]
     model -.-> serving["Serving"]
 ```
@@ -41,28 +43,42 @@ Design choices:
 - **Idempotent storage:** a snapshot always maps to the same path, so a repeated run overwrites instead of duplicating.
 - **Retention:** a bucket lifecycle rule deletes raw snapshots after 29 days, and partitions of the BigQuery price table expire after 28 days, within the API terms (see [Data and terms of use](#data-and-terms-of-use)).
 
+## How aggregation works
+
+1. Lists the raw snapshots from yesterday and today (UTC) and skips those already in BigQuery or on the list of omitted snapshots.
+2. Validates every auction entry of the remaining snapshots and skips invalid ones.
+3. Calculates, for each item and variant, the minimum price, quantity-weighted price percentiles, total quantity and number of offers.
+4. Replaces the rows of these snapshots in the BigQuery table.
+
+Design choices:
+
+- **Self-healing:** each run compares the bucket with the table instead of remembering what it did last time, so a failed run is made up for by the next one.
+- **No duplicates:** the rows of a snapshot are deleted before they are loaded, so processing it again replaces them.
+- **Data quality limit:** a snapshot with more than 5% invalid entries is not loaded. It is added to a list of omitted snapshots with the reason, and the run exits with code 1. Later runs skip it, so each problem is reported once.
+- **Recalculation:** after a change in the logic, `--start-date` and `--end-date` recalculate any days from the last four weeks from the raw snapshots.
+
 ## Infrastructure and security
 
-- **Scheduling:** Cloud Scheduler starts a Cloud Run job at minutes 15 and 45 of every hour (UTC). A failed execution is retried once, and each attempt is limited to 10 minutes, so even a failed execution ends before the next run.
+- **Scheduling:** Cloud Scheduler starts collection at minutes 15 and 45 of every hour (UTC) and aggregation at minutes 25 and 55, each as a separate Cloud Run job. A failed collection is retried once, and each attempt is limited to 10 minutes, so even a failed execution ends before the next run. Aggregation is not retried, because its next run loads whatever is missing.
 - **Manual runs:** a GitHub Actions workflow (`.github/workflows/collect.yml`) runs the same collection on demand.
-- **Container image:** built from the `Dockerfile` (two-stage build with uv, base images pinned by digest, non-root user), stored in Artifact Registry and deployed by digest. A cleanup policy keeps only the two most recent images.
-- **Least privilege:** each service account has only the access it needs, with no project-level roles, except `bigquery.jobUser` for the aggregation account, which cannot be granted more narrowly. The Cloud Run job's account can use the raw snapshot bucket and read the two API secrets; the scheduler's account can only start this job.
+- **Container image:** one image for both jobs, built from the `Dockerfile` (two-stage build with uv, base images pinned by digest, non-root user), stored in Artifact Registry and deployed by digest. A cleanup policy keeps only the two most recent images.
+- **Least privilege:** each service account has only the access it needs, with no project-level roles, except `bigquery.jobUser` for the aggregation account, which cannot be granted more narrowly. The collection account can use the raw snapshot bucket and read the two API secrets. The aggregation account can read the bucket, write one file in it (the list of omitted snapshots) and write to one BigQuery dataset. Each job has its own scheduler account, which can only start that job.
 - **No service account keys:** the GitHub Actions workflow authenticates to Google Cloud with Workload Identity Federation. GitHub issues a short-lived OIDC token, and Google Cloud exchanges it for temporary credentials only for this repository's `main` branch.
 - **Pinned actions:** third-party actions are pinned to full commit SHAs.
-- **Secrets:** API credentials live in Secret Manager for the Cloud Run job (its configuration holds only references to them), in GitHub Actions secrets for manual runs and in a local `.env` file (never committed). A `.dockerignore` allowlist keeps them out of the container image.
+- **Secrets:** API credentials live in Secret Manager for the collection job (its configuration holds only references to them), in GitHub Actions secrets for manual runs and in a local `.env` file (never committed). A `.dockerignore` allowlist keeps them out of the container image.
 
 Setup scripts for the bucket, Workload Identity Federation, Cloud Run and BigQuery are in `infra/`.
 
 ## Repository structure
 
 ```
-src/forever_ah_pipeline/   package code: API client, collection, storage, configuration
+src/forever_ah_pipeline/   package code: API client, collection, aggregation, storage, BigQuery, configuration
 scripts/                   entry points and exploration scripts
-config/                    collection settings (region, ruleset, auction houses, bucket)
-infra/                     Google Cloud setup scripts
-tests/                     pytest tests
+config/                    settings (region, ruleset, auction houses, bucket, BigQuery table)
+infra/                     Google Cloud setup and deployment scripts
+tests/                     pytest tests, with in-memory stand-ins for Cloud Storage and BigQuery
 .github/workflows/         manual collection workflow
-Dockerfile                 container image for the Cloud Run job
+Dockerfile                 container image for both Cloud Run jobs
 ```
 
 ## Running locally
@@ -72,18 +88,22 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), the [gcloud CLI](ht
 ```bash
 uv sync
 cp .env.example .env                        # fill in CLIENT_ID and CLIENT_SECRET
-gcloud auth application-default login       # credentials for Cloud Storage
+gcloud auth application-default login       # credentials for Cloud Storage and BigQuery
+export GOOGLE_CLOUD_PROJECT=<PROJECT_ID>    # project used by the Google Cloud clients
 
 uv run pytest -v                            # tests (no network or cloud access needed)
 uv run scripts/check_conditional_fetch.py   # checks API access and conditional requests
 uv run scripts/run_collection.py            # collects new snapshots into the bucket
+uv run scripts/run_aggregation.py           # loads missing aggregates into the BigQuery table
 ```
+
+The last two commands write to the real bucket and table.
 
 ## Roadmap
 
 - [x] Automated collection of raw snapshots
 - [x] Containerised collection on Cloud Run
-- [ ] Price aggregates per item and snapshot in BigQuery
+- [x] Price aggregates per item and snapshot in BigQuery
 - [ ] Exploratory data analysis
 - [ ] Price anomaly detection and forecasting models
 - [ ] Serving predictions
