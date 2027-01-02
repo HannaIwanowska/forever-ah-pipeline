@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup for storing price aggregates in BigQuery: the dataset, the
-# table and the service account of the future aggregation job, with its
-# permissions. The job itself is not created here.
+# table and the service account of the aggregation job, with its permissions.
+# The job, its schedule and its write access to the list of omitted snapshots
+# are set up by deploy_aggregation_job.sh.
 #
 # Usage: bash setup_bigquery.sh <PROJECT_ID>
 #   PROJECT_ID  Google Cloud project ID
@@ -90,9 +91,12 @@ else
 fi
 
 echo "5/7 Granting $AGGREGATOR_SA_ID read access to the bucket only"
+# --condition=None: required, because deploy_aggregation_job.sh adds a
+# conditional binding to the bucket policy.
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
     --member="serviceAccount:${AGGREGATOR_SA_EMAIL}" \
-    --role="roles/storage.objectViewer"
+    --role="roles/storage.objectViewer" \
+    --condition=None
 
 echo "6/7 Granting $AGGREGATOR_SA_ID write access to the dataset only"
 # SQL, because "bq add-iam-policy-binding" does not support datasets, and

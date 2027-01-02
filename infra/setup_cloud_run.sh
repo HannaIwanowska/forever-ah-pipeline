@@ -27,7 +27,7 @@ PROJECT_ID="$1"
 REGION="us-central1"
 BUCKET="gs://forever-ah-pipeline-raw-hi"
 REPOSITORY="forever-ah-pipeline"
-IMAGE_NAME="collector"
+IMAGE_NAME="pipeline"
 JOB_SA_ID="snapshot-collector-job"
 SCHEDULER_SA_ID="snapshot-scheduler"
 # Must match the --set-secrets names in deploy_cloud_run_job.sh.
@@ -97,7 +97,7 @@ else
         --project="$PROJECT_ID" \
         --location="$REGION" \
         --repository-format=docker \
-        --description="Snapshot collector images" \
+        --description="Pipeline images" \
         --disable-vulnerability-scanning
 fi
 
@@ -118,9 +118,12 @@ create_service_account_if_missing "$SCHEDULER_SA_ID" "Snapshot collection schedu
 echo "6/7 Granting $JOB_SA_ID access to the bucket only"
 # objectUser, not objectCreator: the state file is read and overwritten on
 # every run, and overwriting requires storage.objects.delete.
+# --condition=None: required, because deploy_aggregation_job.sh adds a
+# conditional binding to the bucket policy.
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
     --member="serviceAccount:${JOB_SA_EMAIL}" \
-    --role="roles/storage.objectUser"
+    --role="roles/storage.objectUser" \
+    --condition=None
 
 echo "7/7 Granting $JOB_SA_ID access to the two secrets only"
 # Granted on each secret, not on the project, so other secrets stay out of reach.
@@ -140,3 +143,4 @@ echo "1. Allow Docker to push to the registry (once): gcloud auth configure-dock
 echo "2. Build, test and push the image as:"
 echo "   ${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${IMAGE_NAME}:<TAG>"
 echo "3. Deploy it: bash deploy_cloud_run_job.sh ${PROJECT_ID} <TAG>"
+echo "4. After setup_bigquery.sh, deploy the aggregation job: bash deploy_aggregation_job.sh ${PROJECT_ID} <TAG>"

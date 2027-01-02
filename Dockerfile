@@ -1,9 +1,12 @@
-# Container image for the snapshot collector (scripts/run_collection.py),
-# run as a Cloud Run job. Secrets are never part of the image: at run time
-# CLIENT_ID and CLIENT_SECRET come from Secret Manager as environment variables.
+# Container image shared by two Cloud Run jobs: snapshot collection
+# (scripts/run_collection.py, the default command) and aggregation
+# (scripts/run_aggregation.py, set as the command of its job).
+# Secrets are never part of the image: at run time the collection job gets
+# CLIENT_ID and CLIENT_SECRET from Secret Manager as environment variables.
+# The aggregation job needs no secrets.
 #
 # Build from the repository root:
-#   docker build --platform linux/amd64 --provenance=false -t forever-ah-collector:local .
+#   docker build --platform linux/amd64 --provenance=false -t forever-ah-pipeline:local .
 #
 # Base images are pinned by digest, as the GitHub Actions are pinned to SHAs.
 # To update one, read the new digest with:
@@ -48,17 +51,17 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
 # Unprivileged system user, without a home directory or login shell.
-RUN useradd --system --no-create-home --shell /usr/sbin/nologin collector
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
 # The files stay owned by root, so the job cannot change its own code or config.
-# run_collection.py finds the config at ../config/collection.yaml.
+# Both scripts find the config at ../config/collection.yaml.
 COPY --from=builder /app/.venv ./.venv
-COPY scripts/run_collection.py ./scripts/
+COPY scripts/run_collection.py scripts/run_aggregation.py ./scripts/
 COPY config/collection.yaml ./config/
 
-USER collector
+USER app
 
 # Exec form: no shell in between, Python is the container's main process.
 CMD ["python", "scripts/run_collection.py"]

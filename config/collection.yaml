@@ -8,3 +8,6 @@ endpoints:
   - auctions
   - commodities
 bucket_name: forever-ah-pipeline-raw-hi
+# BigQuery table with price aggregates, as dataset.table; created by infra/setup_bigquery.sh
+aggregates_table: forever_ah.item_prices
+bigquery_location: us-central1

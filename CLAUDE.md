@@ -9,20 +9,25 @@ Planned features, in order:
 2. Price forecasting with uncertainty intervals (when to buy).
 3. Crafting profitability advisor (whether a craft is worth it after auction house fees).
 
-Current status: Stage 1 (data collection). Conditional snapshot fetching, the YAML collection config and scheduled collection are in place; storage, validation and error handling are in progress. Scheduled collection runs as a Cloud Run job; the GitHub Actions workflow remains for manual runs only. Check the repository before assuming a module or config is present.
+Current status: scheduled collection of raw snapshots and scheduled aggregation into BigQuery both run in production as Cloud Run jobs; the GitHub Actions workflow remains for manual collection only. Trend detection and the other planned features are not started. Check the repository before assuming a module or config is present.
 
 ## Architecture and stack
 
 - Python, managed with uv; package code in `src/forever_ah_pipeline/`.
 - Scheduled collection: Cloud Run job `collect-snapshots` in `us-central1`, started by the Cloud Scheduler job `collect-snapshots-schedule` at minutes 15 and 45 of every hour (UTC). `infra/deploy_cloud_run_job.sh` creates the scheduler job paused only if it is missing; the existing one is enabled. One retry, 10-minute timeout per attempt (a failed execution ends before the next run), 1 vCPU, 1 GiB. Setup: `infra/setup_cloud_run.sh` once, then `infra/deploy_cloud_run_job.sh` for every new image.
-- Container image: built locally from `Dockerfile` (base images pinned by digest), pushed to the Artifact Registry repository `forever-ah-pipeline` (`us-central1`, image `collector`, tagged with the git short SHA) and deployed by digest. A cleanup policy (`infra/artifact_cleanup_policy.json`) keeps the 2 most recent versions, so push only images that get deployed. Vulnerability scanning stays off (billed per image).
+- Scheduled aggregation: Cloud Run job `aggregate-snapshots` in `us-central1`, started by `aggregate-snapshots-schedule` at minutes 25 and 55 of every hour (UTC), 1 vCPU, 1 GiB. The 25-minute timeout is shorter than the gap between runs, so scheduled runs never overlap. No retries on purpose: a retry would skip a snapshot rejected a moment earlier, succeed and hide exit code 1; the next scheduled run loads whatever is still missing. Setup: `infra/setup_bigquery.sh` once, then `infra/deploy_aggregation_job.sh` for every new image; it creates the scheduler job paused only if it is missing; the existing one is enabled.
+- Aggregation rules (`run_aggregation`): by default it processes snapshots from yesterday and today (UTC) that are neither in the table nor in `state/omitted.json`. Snapshots are processed in batches of one house, endpoint and day: delete the rows of these snapshots, then append all new rows in one load job. These two steps are not one transaction; after a failed load, the next run repeats the batch. One failed snapshot or batch does not stop the others. Exit code 1 means a newly rejected snapshot or a processing failure.
+- Recalculation: `--start-date` and `--end-date` (inclusive, UTC, at most 27 days back, because partitions expire after 28) process every snapshot from these days again, including loaded and omitted ones. Pause `aggregate-snapshots-schedule` first: two runs at once can duplicate rows. Needed after a change in the aggregation logic, and after an outage longer than the two-day default window.
+- Omitted snapshots: `state/omitted.json` in the bucket, mapping the snapshot path to `reason` and `omitted_at`. It holds snapshots whose content cannot be used: more than 5% invalid entries, missing or empty `auctions`, an unreadable file or no offers left. Network and BigQuery failures never go there. A recalculation that accepts a snapshot removes its entry; entries older than 30 days are dropped.
+- Container image: one image for both jobs, built locally from `Dockerfile` (base images pinned by digest), pushed to the Artifact Registry repository `forever-ah-pipeline` (`us-central1`, image `pipeline`, tagged with the git short SHA) and deployed by digest. The default command is collection; the aggregation job sets its own. A cleanup policy (`infra/artifact_cleanup_policy.json`) keeps the 2 most recent versions, so push only images that get deployed, and always deploy them with both deploy scripts; otherwise a job can lose its image. Vulnerability scanning stays off (billed per image).
 - Manual collection: GitHub Actions workflow, on demand only (`workflow_dispatch`); its schedule is commented out. Actions are pinned to full commit SHAs.
-- Cloud Run service accounts: `snapshot-collector-job` runs the job (`roles/storage.objectUser` on the raw bucket, `roles/secretmanager.secretAccessor` on the two secrets only); `snapshot-scheduler` starts it (`roles/run.invoker` on the job only). Neither has project-level roles.
+- Service accounts for collection: `snapshot-collector-job` runs the job (`roles/storage.objectUser` on the raw bucket, `roles/secretmanager.secretAccessor` on the two secrets only); `snapshot-scheduler` starts it (`roles/run.invoker` on the job only). Neither has project-level roles.
 - Google Cloud access from GitHub Actions: Workload Identity Federation, limited to this repository and the `main` branch; no service account keys. The service account `snapshot-collector` has access to the raw snapshot bucket only.
 - Raw snapshots: gzip-compressed JSON in the Google Cloud Storage bucket `forever-ah-pipeline-raw-hi` (`us-central1`, soft delete disabled, lifecycle rule deletes objects after 29 days). Bucket config lives in `infra/`. Object path: `raw/endpoint={endpoint}/house={house_id}/date={YYYY-MM-DD}/{YYYYMMDDTHHMMSSZ}.json.gz`, with date and time taken from `Last-Modified` in UTC.
 - Collection state: `state/last_modified.json` in the bucket, mapping `{house_id}/{endpoint}` to the last `Last-Modified` header.
-- Aggregates: BigQuery table `forever_ah.item_prices` in `us-central1`, one row per snapshot, house, endpoint, item and variant. Daily partitions on `snapshot_ts` expire after 28 days, so with the 48-hour time travel window (the minimum) data stays readable for at most 30 days; clustered by `house_id`, `item_id`; no required partition filter. The schema (`infra/item_prices_schema.json`) must match the columns and types returned by `aggregate_offers` (checked in `tests/test_aggregate.py`). Prices are INT64, in copper; for `auctions` the unit price is `buyout // quantity`, rounded down. Setup: `infra/setup_bigquery.sh` once; it skips an existing dataset and table, so later changes need a separate `bq update` or `ALTER TABLE`. For now `run_aggregation` writes local Parquet files only; the job that loads the table is planned (#22). The dataset will also hold other tables, e.g. item reference data; expiration is set per table, so each new table with API data needs its own.
-- Service account `snapshot-aggregator-job`, for the planned aggregation job: `roles/storage.objectViewer` on the raw bucket only, `roles/bigquery.dataEditor` on the `forever_ah` dataset only, and `roles/bigquery.jobUser` on the project (a deliberate exception: this role cannot be granted more narrowly). It is separate from `snapshot-collector-job`, because it needs no API secrets and collection needs no BigQuery.
+- Aggregates: BigQuery table `forever_ah.item_prices` in `us-central1`, one row per snapshot, house, endpoint, item and variant. Daily partitions on `snapshot_ts` expire after 28 days, so with the 48-hour time travel window (the minimum) data stays readable for at most 30 days; clustered by `house_id`, `item_id`; no required partition filter. The schema (`infra/item_prices_schema.json`) must match the columns and types returned by `aggregate_offers` (checked in `tests/test_aggregate.py`). Prices are INT64, in copper; for `auctions` the unit price is `buyout // quantity`, rounded down. Setup: `infra/setup_bigquery.sh` once; it skips an existing dataset and table, so later changes need a separate `bq update` or `ALTER TABLE`. The dataset will also hold other tables, e.g. item reference data; expiration is set per table, so each new table with API data needs its own.
+- Service accounts for aggregation: `snapshot-aggregator-job` runs the job (`roles/storage.objectViewer` on the raw bucket only, `roles/storage.objectUser` limited by an IAM condition to `state/omitted.json`, `roles/bigquery.dataEditor` on the `forever_ah` dataset only, and `roles/bigquery.jobUser` on the project, a deliberate exception: this role cannot be granted more narrowly). It is separate from `snapshot-collector-job`, because it needs no API secrets and collection needs no BigQuery. `aggregator-scheduler` starts the job (`roles/run.invoker` on this job only).
+- The bucket policy has a conditional binding, so every `gcloud storage buckets add-iam-policy-binding` in a script needs an explicit `--condition` (`--condition=None` for an unconditional role); without it, gcloud fails when prompts are disabled.
 - Later stages: MLflow, FastAPI, Docker, Google Cloud Run, CI/CD in GitHub Actions, data drift monitoring with explicit retraining criteria.
 - All Google Cloud resources stay in `us-central1`, except the workload identity pool, which exists only in `global`, and the Secret Manager secrets, which are global resources (Cloud Run does not support regional secrets) with user-managed replication in `us-central1` only.
 
@@ -31,13 +36,17 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - `src/forever_ah_pipeline/api_client.py`: OAuth token, required environment variables, HTTP session with retries (`create_session`), generic GET helper.
 - `src/forever_ah_pipeline/collect.py`: conditional fetching of auction snapshots (`fetch_snapshot`, `fetch_all_snapshots`).
 - `src/forever_ah_pipeline/config.py`: `CollectionConfig` and `load_config`; API base URL and namespace are derived from the region.
-- `src/forever_ah_pipeline/storage.py`: raw snapshot and collection state I/O in the bucket (`load_state`, `save_state`, `save_snapshot`).
-- `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect and bucket name.
-- `scripts/`: one script per task (exploration, checks, reference tables).
+- `src/forever_ah_pipeline/storage.py`: everything stored in the bucket: raw snapshots (`save_snapshot`, `list_snapshots`, `load_snapshot`), collection state (`load_state`, `save_state`) and omitted snapshots (`load_omitted`, `save_omitted`).
+- `src/forever_ah_pipeline/aggregate.py`: validation of auction entries (`offers_to_frame`) and price aggregates per item and variant (`aggregate_offers`).
+- `src/forever_ah_pipeline/bigquery.py`: SQL queries and load jobs for the aggregates table (`loaded_snapshots`, `delete_snapshots`, `load_aggregates`).
+- `src/forever_ah_pipeline/pipeline.py`: the two main loops, `run_collection` and `run_aggregation`, with error handling and the limits for invalid entries.
+- `config/collection.yaml`: region, ruleset, auction houses, endpoints to collect, bucket name, BigQuery table and location.
+- `scripts/`: one script per task (job entry points `run_collection.py` and `run_aggregation.py`, exploration, checks, reference tables).
+- `tests/`: pytest tests; `tests/fakes.py` has an in-memory bucket and a BigQuery client that runs the real query texts on SQLite.
 - `.github/workflows/collect.yml`: manual collection on demand (`scripts/run_collection.py`); scheduled collection runs in Cloud Run.
-- `Dockerfile`: collector image for the Cloud Run job (two-stage build with uv, non-root user, no secrets).
+- `Dockerfile`: image shared by both Cloud Run jobs (two-stage build with uv, non-root user, no secrets).
 - `.dockerignore`: allowlist; the build context holds only the files the `Dockerfile` copies.
-- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`, `setup_cloud_run.sh`, `deploy_cloud_run_job.sh`, `artifact_cleanup_policy.json`, `setup_bigquery.sh`, `item_prices_schema.json`).
+- `infra/`: Google Cloud infrastructure as code (`create_bucket.sh`, `lifecycle.json`, `create_github_wif.sh`, `setup_cloud_run.sh`, `deploy_cloud_run_job.sh`, `deploy_aggregation_job.sh`, `artifact_cleanup_policy.json`, `setup_bigquery.sh`, `item_prices_schema.json`).
 - `data/`: local data, gitignored. Never commit API data.
 
 ## Data source
@@ -64,7 +73,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 ## Secrets
 
 - Credentials live in `.env` (`CLIENT_ID`, `CLIENT_SECRET`), which is gitignored. `.env.example` lists the required variables without values.
-- In Cloud Run, the job gets them from the Secret Manager secrets `forever-ah-client-id` and `forever-ah-client-secret`, which the maintainer adds in the Google Cloud console. The job configuration holds only references to them.
+- In Cloud Run, the collection job gets them from the Secret Manager secrets `forever-ah-client-id` and `forever-ah-client-secret`, which the maintainer adds in the Google Cloud console. The job configuration holds only references to them. The aggregation job needs no secrets.
 - Secrets never go into a container image: `.dockerignore` is an allowlist, the `Dockerfile` copies files by name, and the local container test mounts `.env` read-only at run time.
 - Never read, print, log or echo secrets or access tokens, and never include them in code, tests, commit messages or output.
 - Access to `.env` is blocked in `.claude/settings.json`. Do not try to work around it; if a task seems to require the values, stop and ask.
@@ -76,13 +85,16 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - Run a script: `uv run scripts/<name>.py`
 - Check conditional fetching end to end: `uv run scripts/check_conditional_fetch.py`
 - Run tests: `uv run pytest`
-- Build the collector image: `docker build --platform linux/amd64 --provenance=false -t forever-ah-collector:local .`
-- Run the image locally against the real bucket, with `.env` and gcloud credentials mounted read-only at run time:
-  `docker run --rm --mount "type=bind,src=$PWD\.env,dst=/app/.env,readonly" --mount "type=bind,src=$env:APPDATA\gcloud\application_default_credentials.json,dst=/tmp/adc.json,readonly" -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json -e GOOGLE_CLOUD_PROJECT=<PROJECT_ID> forever-ah-collector:local`
-- Push the image (after committing, so the tag matches the code): `$tag = git rev-parse --short HEAD`, then `docker tag forever-ah-collector:local us-central1-docker.pkg.dev/<PROJECT_ID>/forever-ah-pipeline/collector:$tag` and `docker push` of the same name.
-- Deploy the pushed image (Git Bash): `bash infra/deploy_cloud_run_job.sh <PROJECT_ID> <TAG>`
+- Load missing aggregates from yesterday and today (writes to the real table; needs `$env:GOOGLE_CLOUD_PROJECT`): `uv run scripts/run_aggregation.py`
+- Recalculate days (pause the schedule first): `uv run scripts/run_aggregation.py --start-date YYYY-MM-DD --end-date YYYY-MM-DD`
+- Build the image: `docker build --platform linux/amd64 --provenance=false -t forever-ah-pipeline:local .`
+- Run collection from the image locally against the real bucket, with `.env` and gcloud credentials mounted read-only at run time:
+  `docker run --rm --mount "type=bind,src=$PWD\.env,dst=/app/.env,readonly" --mount "type=bind,src=$env:APPDATA\gcloud\application_default_credentials.json,dst=/tmp/adc.json,readonly" -e GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json -e GOOGLE_CLOUD_PROJECT=<PROJECT_ID> forever-ah-pipeline:local`
+- Push the image (after committing, so the tag matches the code): `$tag = git rev-parse --short HEAD`, then `docker tag forever-ah-pipeline:local us-central1-docker.pkg.dev/<PROJECT_ID>/forever-ah-pipeline/pipeline:$tag` and `docker push` of the same name.
+- Deploy the pushed image to both jobs (Git Bash): `bash infra/deploy_cloud_run_job.sh <PROJECT_ID> <TAG>`, then `bash infra/deploy_aggregation_job.sh <PROJECT_ID> <TAG>`
 - Create the BigQuery dataset, table and aggregator service account (Git Bash, once): `bash infra/setup_bigquery.sh <PROJECT_ID>`
-- Run the Cloud Run job once: `gcloud run jobs execute collect-snapshots --region us-central1 --wait`
+- Run a Cloud Run job once: `gcloud run jobs execute collect-snapshots --region us-central1 --wait` (or `aggregate-snapshots`)
+- Recalculate days in Cloud Run: `gcloud scheduler jobs pause aggregate-snapshots-schedule --location us-central1`, then `gcloud run jobs execute aggregate-snapshots --region us-central1 --wait "--args=--start-date=YYYY-MM-DD,--end-date=YYYY-MM-DD"` (add `--task-timeout=2h` for many days), then `gcloud scheduler jobs resume aggregate-snapshots-schedule --location us-central1`
 - Environment: Windows, PowerShell. Use PowerShell syntax in suggested commands; `infra/*.sh` scripts run in Git Bash or Cloud Shell.
 
 ## Code conventions
@@ -95,6 +107,7 @@ Current status: Stage 1 (data collection). Conditional snapshot fetching, the YA
 - Compare with `None` using `is` / `is not`.
 - Use timeouts on all HTTP requests and fail loudly on HTTP errors (`raise_for_status()`).
 - Store timestamps in UTC.
+- Tests never connect to the network or the cloud. Use the fakes in `tests/fakes.py`, with explicit UTC times. They check the logic of the SQL queries, not BigQuery syntax or permissions, so also run a changed query in BigQuery.
 - Prefer clear, descriptive names and small functions over clever one-liners.
 - Code, comments, commit messages and docs are written in English.
 
