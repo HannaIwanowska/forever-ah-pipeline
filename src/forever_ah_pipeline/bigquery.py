@@ -9,7 +9,7 @@ JOB_TIMEOUT = 300
 # (house_id, endpoint, snapshot_ts)
 SnapshotKey = tuple[int, str, datetime]
 
-# TODO(maintainer): which snapshots the table already holds.
+# Which snapshots the table already holds.
 # {table} is replaced with the table name, because a table name cannot be a query parameter.
 # Parameters: @start_ts, @end_ts (TIMESTAMP; start inclusive, end exclusive).
 # Result: one row per snapshot, with the columns house_id, endpoint and snapshot_ts.
@@ -19,7 +19,7 @@ FROM `{table}`
 WHERE snapshot_ts >= @start_ts AND snapshot_ts < @end_ts;
 """
 
-# TODO(maintainer): delete all rows of the given snapshots of one house and endpoint.
+# Delete all rows of the given snapshots of one house and endpoint.
 # {table} is replaced with the table name.
 # Parameters: @house_id (INT64), @endpoint (STRING), @snapshot_timestamps (ARRAY<TIMESTAMP>),
 # @start_ts, @end_ts (TIMESTAMP; start inclusive, end exclusive): the full days that contain all of
@@ -37,8 +37,6 @@ def _run_query(
     table: str,
     parameters: list[bigquery.ScalarQueryParameter | bigquery.ArrayQueryParameter],
 ):
-    if not sql.strip():
-        raise NotImplementedError("Query text is empty: fill in the SQL constants in bigquery.py")
     return client.query_and_wait(
         sql.format(table=table),
         job_config=bigquery.QueryJobConfig(query_parameters=parameters),
